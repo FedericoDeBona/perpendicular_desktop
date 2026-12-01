@@ -119,7 +119,7 @@ final class WindowRenderer {
     func present(_ frame:NativeDisplayFrame){
         traceSource=frame.traceID
         PipelineTrace.record("renderer-receive",traceSource,["renderer":traceRenderer])
-        guard frame.texture.device.registryID == device.registryID else{onError?("The graphics devices do not match.");return}
+        guard frame.texture.device.registryID == device.registryID else{onError?(L("The graphics devices do not match."));return}
         external=frame;pixels=Data();size=NSSize(width:frame.texture.width,height:frame.texture.height)
         dirty=true;draw()
     }
@@ -154,7 +154,7 @@ final class WindowRenderer {
         // Bound the retries so an unavailable layer has an explicit outcome.
         drawableFailures+=1
         guard drawableFailures<=3 else{
-            if drawableFailures==4 {onError?("Metal could not obtain a display surface for this window.")}
+            if drawableFailures==4 {onError?(L("Metal could not obtain a display surface for this window."))}
             return
         }
         let delay=50 * (1 << (drawableFailures-1))
@@ -238,7 +238,7 @@ final class WindowRenderer {
             FrameDelivery.main{[weak self] in
                 guard let self else{return}
                 self.drawing=false
-                if failed {self.onError?(message ?? "The graphics device could not present this window.")}
+                if failed {self.onError?(message ?? L("The graphics device could not present this window."))}
                 else if !self.reportedSources.contains(sourceKind) {
                     self.reportedSources.insert(sourceKind)
                     if ProcessInfo.processInfo.environment["PERPENDICULAR_STATE_TRACE"] == "1" {

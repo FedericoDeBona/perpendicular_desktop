@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,ObservableObject {
+final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,NSToolbarDelegate,ObservableObject {
     @Published private(set) var launcherAppearance=LauncherAppearance(rawValue:UserDefaults.standard.string(forKey:"LauncherAppearance") ?? "system") ?? .system
-    @Published private(set) var status="In attesa di Windows…"
-    @Published private(set) var displayStatus="In attesa dello schermo Windows…"
+    @Published private(set) var status=L("In attesa di Windows…")
+    @Published private(set) var displayStatus=L("In attesa dello schermo Windows…")
     @Published private(set) var connected=false
     @Published private(set) var machineState:MachineRuntimeState = .unreachable(nil)
-    @Published private(set) var machineOperation:String?
+    @Published private(set) var machineOperation:MachineOperation?
     @Published private(set) var launcherNotice:String?
     @Published private(set) var vmSettings:MachineSettings?
     @Published private(set) var currentVMSettings:MachineSettings?
@@ -16,7 +16,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     @Published private(set) var settingsNotice:String?
     @Published private(set) var settingsFailed=false
     @Published private(set) var vmMemoryState:[String:Any]=[:]
-    @Published private(set) var folderIntegrationStatus="Le cartelle saranno preparate quando Windows sarà collegato."
+    @Published private(set) var folderIntegrationStatus=L("Le cartelle saranno preparate quando Windows sarà collegato.")
     @Published private(set) var folderIntegrationBusy=false
     @Published private(set) var folderIntegrationFailed=false
     @Published private var restarting=false
@@ -24,7 +24,12 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private var machineStateTask:Task<Void,Never>?
     private var machineStateRevision=UUID()
     private var statusItem:NSStatusItem?
-    private var launcher:NSWindow!
+    private var window:NSWindow!
+    private var standby:NSHostingView<Launcher>!
+    private var settingsButton:NSButton?
+    private let settingsPopover=NSPopover()
+    private static let settingsItem=NSToolbarItem.Identifier("settings")
+    private static let powerItem=NSToolbarItem.Identifier("power")
     private var machine:VirtualMachineController!
     private var bridge:GuestBridge!
     private var memoryController:RuntimeMemoryController?
@@ -37,8 +42,6 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private var displayConfigurable=false
     private var displayReadTask:Task<Void,Never>?
     private var launcherDisplays:[[String:Any]]=[]
-    private var recoveryItem:NSMenuItem!
-    private var displayItems:[NSMenuItem]=[]
     private struct DesktopDisplayTarget:Equatable {
         let size:NSSize
         let dpi:Int?
@@ -57,6 +60,22 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private var guestContactEstablished=false
 
     func applicationDidFinishLaunching(_ notification:Notification){
+        let window=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:640),
+            styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        window.contentMinSize=NSSize(width:520,height:380)
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.acceptsMouseMovedEvents=true
+        let toolbar=NSToolbar(identifier:"PerpendicularControls")
+        toolbar.delegate=self
+        toolbar.displayMode = .iconOnly
+        window.toolbar=toolbar
+        window.toolbarStyle = .unifiedCompact
+        self.window=window
+        standby=NSHostingView(rootView:Launcher(model:self))
+        standby.sizingOptions=[]
+        showStandby()
+        window.center()
         do{
             let directory:URL
             if let path=ProcessInfo.processInfo.environment["PERPENDICULAR_MACHINE_DIRECTORY"] ?? Bundle.main.object(forInfoDictionaryKey:"PerpendicularMachineDirectory") as? String {
@@ -67,16 +86,17 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             if let override=ProcessInfo.processInfo.environment["PERPENDICULAR_RUNTIME"] {runtime=URL(fileURLWithPath:override)}
             else {runtime=try RuntimeStore.prepare(contents:Bundle.main.bundleURL.appendingPathComponent("Contents"),directory:directory)}
             machine=try VirtualMachineController(directory:directory,runtime:runtime)
+            DesktopWindow.restoreFrame(of:window,key:"DesktopModeFrame.\(machine.configuration.id)")
             bridge=try GuestBridge(port:machine.configuration.guestPort,token:machine.configuration.token)
             configureMachineControllers();loadVMSettings()
             bridge.onConnection={ [weak self] value in
-                guard let self else{return};self.connected=value;self.status=value ? "Windows connected":"Reconnecting to Windows…"
+                guard let self else{return};self.connected=value;self.status=value ? L("Windows connected"):L("Reconnecting to Windows…")
                 self.machine?.desktopCursorConnectionChanged()
                 if value {self.awaitingInitialGuest=false;self.guestContactEstablished=true}
                 if !value {
                     self.folderIntegration.cancel()
                     self.network.connectionChanged(false)
-                    self.folderIntegrationStatus="Le cartelle saranno preparate quando Windows sarà collegato."
+                    self.folderIntegrationStatus=L("Le cartelle saranno preparate quando Windows sarà collegato.")
                     self.folderIntegrationFailed=false;self.folderIntegrationBusy=false
                     self.desktopResizeTask?.cancel();self.desktopResizeTask=nil
                     self.displayReadTask?.cancel();self.displayReadTask=nil
@@ -86,7 +106,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                     self.desktopConfirmed = .zero;self.desktopConfirmedDPI=nil
                     self.guestCapabilities=[:];self.displayEpoch=nil;self.displayConfigurable=false
                     self.launcherDisplays=[]
-                    self.displayStatus="In attesa dello schermo Windows…"
+                    self.displayStatus=L("In attesa dello schermo Windows…")
                 }
                 if value {
                     if ProcessInfo.processInfo.environment["PERPENDICULAR_AUDIT"] == "1" {self.bridge.command("diagnostics",timeout:.seconds(35)){result in
@@ -110,56 +130,35 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             }catch{
                 try? FileHandle.standardError.write(contentsOf:Data(("Local control unavailable: "+error.localizedDescription+"\n").utf8))
             }
-        }catch{status=error.localizedDescription;launcherNotice="Windows non può essere avviato. "+error.localizedDescription}
-        let launcher=NSWindow(contentRect:NSRect(x:0,y:0,width:570,height:485),
-            styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-        launcher.title="Perpendicular";launcher.isReleasedWhenClosed=false
-        launcher.appearance=launcherAppearance.native
-        launcher.contentMinSize=NSSize(width:520,height:440)
-        let content=NSHostingView(rootView:Launcher(model:self))
-        content.sizingOptions=[]
-        launcher.contentView=content
-        launcher.center()
-        self.launcher=launcher
-        showLauncher()
+        }catch{status=error.localizedDescription;launcherNotice=L("Windows non può essere avviato. %@",error.localizedDescription)}
         let main=NSMenu();let appItem=NSMenuItem();main.addItem(appItem)
         let menu=NSMenu();appItem.submenu=menu
-        let launcherItem=NSMenuItem(title:"Mostra Perpendicular",action:#selector(showLauncher),keyEquivalent:"l");launcherItem.target=self;menu.addItem(launcherItem)
-        let settings=NSMenuItem(title:"Impostazioni…",action:#selector(showSettings),keyEquivalent:",");settings.target=self;menu.addItem(settings)
-        let show=NSMenuItem(title:"Apri desktop Windows",action:#selector(showWindows),keyEquivalent:"d");show.target=self;menu.addItem(show)
-        let displayItem=NSMenuItem(title:"Display",action:nil,keyEquivalent:"")
-        let displayMenu=NSMenu();displayItem.submenu=displayMenu;menu.addItem(displayItem)
-        for (profile,title) in [("standard","Standard"),("native3D","Experimental 3D")] {
-            let item=NSMenuItem(title:title,action:#selector(selectDisplay(_:)),keyEquivalent:"")
-            item.target=self;item.representedObject=profile
-            item.state=machine?.configuration.graphics == profile ? .on:.off
-            displayItems.append(item);displayMenu.addItem(item)
-        }
-        recoveryItem=NSMenuItem(title:"Recovery Display",action:#selector(toggleRecoveryDisplay),keyEquivalent:"")
-        recoveryItem.target=self;recoveryItem.state=machine?.configuration.recoveryDisplay == true ? .on:.off
-        recoveryItem.isEnabled=machine != nil;menu.addItem(recoveryItem)
-        let shutdown=NSMenuItem(title:"Spegni Windows",action:#selector(shutdownWindows),keyEquivalent:"");shutdown.target=self;menu.addItem(shutdown)
-        let force=NSMenuItem(title:"Arresta Windows forzatamente…",action:#selector(forceStopWindows),keyEquivalent:"");force.target=self;menu.addItem(force)
+        let launcherItem=NSMenuItem(title:L("Mostra Perpendicular"),action:#selector(showMainWindow),keyEquivalent:"l");launcherItem.target=self;menu.addItem(launcherItem)
+        let settings=NSMenuItem(title:L("Impostazioni…"),action:#selector(showSettings),keyEquivalent:",");settings.target=self;menu.addItem(settings)
+        let show=NSMenuItem(title:L("Apri desktop Windows"),action:#selector(showWindows),keyEquivalent:"d");show.target=self;menu.addItem(show)
+        let shutdown=NSMenuItem(title:L("Spegni Windows"),action:#selector(shutdownWindows),keyEquivalent:"");shutdown.target=self;menu.addItem(shutdown)
+        let force=NSMenuItem(title:L("Arresta Windows forzatamente…"),action:#selector(forceStopWindows),keyEquivalent:"");force.target=self;menu.addItem(force)
         menu.addItem(.separator())
-        menu.addItem(withTitle:"Nascondi Perpendicular",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
-        menu.addItem(withTitle:"Quit",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        menu.addItem(withTitle:L("Nascondi Perpendicular"),action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        menu.addItem(withTitle:L("Quit"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         NSApp.mainMenu=main
         installMenuBarItem()
         let editItem=NSMenuItem();main.addItem(editItem)
-        let edit=NSMenu(title:"Edit");editItem.submenu=edit
-        edit.addItem(withTitle:"Cut",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
-        edit.addItem(withTitle:"Copy",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
-        edit.addItem(withTitle:"Paste",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
-        edit.addItem(withTitle:"Select All",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let edit=NSMenu(title:L("Edit"));editItem.submenu=edit
+        edit.addItem(withTitle:L("Cut"),action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:L("Copy"),action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:L("Paste"),action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:L("Select All"),action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
         let windowItem=NSMenuItem();main.addItem(windowItem)
-        let windowMenu=NSMenu(title:"Window");windowItem.submenu=windowMenu;NSApp.windowsMenu=windowMenu
-        windowMenu.addItem(withTitle:"Schermo intero",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"")
-        windowMenu.addItem(withTitle:"Minimize",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
-        let close=NSMenuItem(title:"Close",action:#selector(closeCurrentWindow),keyEquivalent:"w");close.target=self;windowMenu.addItem(close)
+        let windowMenu=NSMenu(title:L("Window"));windowItem.submenu=windowMenu;NSApp.windowsMenu=windowMenu
+        windowMenu.addItem(withTitle:L("Schermo intero"),action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"")
+        windowMenu.addItem(withTitle:L("Minimize"),action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+        let close=NSMenuItem(title:L("Close"),action:#selector(closeCurrentWindow),keyEquivalent:"w");close.target=self;windowMenu.addItem(close)
+        showMainWindow()
         startMachineObservation()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showLauncher();return false}
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showMainWindow();return false}
     private func installMenuBarItem(){
         let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.autosaveName="PerpendicularStatusItem"
@@ -171,27 +170,87 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         item.button?.setAccessibilityLabel("Perpendicular")
         item.button?.setAccessibilityIdentifier("perpendicular-menu-bar")
         let menu=NSMenu(title:"Perpendicular")
-        let open=NSMenuItem(title:"Apri desktop Windows",action:#selector(showWindows),keyEquivalent:"")
+        let open=NSMenuItem(title:L("Apri desktop Windows"),action:#selector(showWindows),keyEquivalent:"")
         open.target=self;menu.addItem(open)
-        let controls=NSMenuItem(title:"Mostra Perpendicular",action:#selector(showLauncher),keyEquivalent:"")
+        let controls=NSMenuItem(title:L("Mostra Perpendicular"),action:#selector(showMainWindow),keyEquivalent:"")
         controls.target=self;menu.addItem(controls)
         menu.addItem(.separator())
-        let shutdown=NSMenuItem(title:"Spegni Windows",action:#selector(shutdownWindows),keyEquivalent:"")
+        let shutdown=NSMenuItem(title:L("Spegni Windows"),action:#selector(shutdownWindows),keyEquivalent:"")
         shutdown.target=self;menu.addItem(shutdown)
         item.menu=menu
         statusItem=item
     }
-    @objc func showLauncher(){
-        launcher.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps:true)
+    private func showStandby(){
+        window.contentView=standby
+        window.title="Perpendicular"
+        window.backgroundColor = .windowBackgroundColor
+    }
+    private func raiseWindow(){
+        if window.isMiniaturized {window.deminiaturize(nil)}
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+    @objc func showMainWindow(){
+        raiseWindow()
+        if machineState.pid != nil,machine?.desktopState["visible"] as? Bool != true {
+            showWindows()
+        }
+    }
+    func toolbarAllowedItemIdentifiers(_ toolbar:NSToolbar)->[NSToolbarItem.Identifier] {
+        [.flexibleSpace,Self.settingsItem,Self.powerItem]
+    }
+    func toolbarDefaultItemIdentifiers(_ toolbar:NSToolbar)->[NSToolbarItem.Identifier] {
+        toolbarAllowedItemIdentifiers(toolbar)
+    }
+    func toolbar(_ toolbar:NSToolbar,itemForItemIdentifier id:NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag:Bool)->NSToolbarItem? {
+        guard id==Self.settingsItem || id==Self.powerItem else{return nil}
+        let settings=id==Self.settingsItem
+        let label=settings ? L("Impostazioni"):L("Alimentazione Windows")
+        let icon=NSImage(systemSymbolName:settings ? "gearshape":"power",accessibilityDescription:label)!
+        let action=settings ? #selector(showSettings):#selector(showPowerMenu(_:))
+        let button=NSButton(image:icon,target:self,action:action)
+        button.bezelStyle = .texturedRounded
+        button.toolTip=label
+        button.setAccessibilityLabel(label)
+        button.setAccessibilityIdentifier(settings ? "window-settings":"window-power")
+        let item=NSToolbarItem(itemIdentifier:id)
+        item.label=label
+        item.view=button
+        if settings {settingsButton=button}
+        return item
     }
     @objc func showSettings(){
-        showLauncher()
-        NotificationCenter.default.post(name:.launcherShowSettings,object:nil)
+        raiseWindow()
+        if settingsPopover.isShown {settingsPopover.performClose(nil);return}
+        guard let button=settingsButton,button.window === window else{return}
+        settingsPopover.behavior = .transient
+        settingsPopover.contentSize=NSSize(width:500,height:430)
+        let content=MachineSettingsPanel(model:self)
+        settingsPopover.contentViewController=NSHostingController(rootView:content)
+        settingsPopover.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)
+    }
+    @objc private func showPowerMenu(_ sender:NSButton){
+        let menu=NSMenu()
+        func add(_ title:String,_ action:Selector){
+            let item=menu.addItem(withTitle:title,action:action,keyEquivalent:"")
+            item.target=self
+        }
+        let currentStatus=launcherWindowsStatus
+        let state=NSMenuItem(title:currentStatus.title,action:nil,keyEquivalent:"")
+        state.toolTip=currentStatus.detail
+        menu.addItem(state)
+        menu.addItem(.separator())
+        if machineState == .stopped {add(L("Avvia Windows"),#selector(showWindows))}
+        else {
+            add(L("Spegni Windows"),#selector(shutdownWindows))
+            add(L("Arresta Windows forzatamente…"),#selector(forceStopWindows))
+        }
+        menu.popUp(positioning:nil,at:NSPoint(x:0,y:sender.bounds.maxY),in:sender)
     }
     @objc func closeCurrentWindow(){
         if NSApp.sendAction(NSSelectorFromString("closeDocument:"),to:nil,from:self){return}
-        (NSApp.keyWindow ?? NSApp.mainWindow)?.performClose(nil)
+        window.performClose(nil)
     }
     func applicationWillTerminate(_ notification:Notification){network.stop();machineStateTask?.cancel();memoryController?.stop();localControl?.stop();machine?.closeDesktop()}
     var desktopAvailable:Bool {machine != nil}
@@ -199,25 +258,24 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     func setLauncherAppearance(_ value:LauncherAppearance){
         launcherAppearance=value
         UserDefaults.standard.set(value.rawValue,forKey:"LauncherAppearance")
-        launcher?.appearance=value.native
     }
     var canOpenDesktop:Bool {desktopAvailable && machineOperation == nil && !restarting}
     var launcherWindowsStatus:LauncherWindowsStatus {
         let running:Bool?
         switch machineState {case .stopped:running=false;case .running:running=true;case .unreachable:running=nil}
         let warning:(title:String,detail:String)?
-        if let launcherNotice {warning=("Avviso",launcherNotice)}
-        else if folderIntegrationFailed {warning=("Cartelle non collegate",folderIntegrationStatus)}
+        if let launcherNotice {warning=(L("Avviso"),launcherNotice)}
+        else if folderIntegrationFailed {warning=(L("Cartelle non collegate"),folderIntegrationStatus)}
         else {warning=nil}
         return .resolve(running:running,operation:machineOperation,restarting:restarting,connected:connected,
                         awaitingGuest:awaitingInitialGuest,contactEstablished:guestContactEstablished,warning:warning)
     }
     private var machineStateLabel:String {
-        if let machineOperation {return machineOperation}
+        if let machineOperation {return machineOperation.title}
         switch machineState {
-        case .stopped:return "Windows spento"
-        case .running:return connected ? "Windows acceso e collegato":"Windows acceso · collegamento in attesa"
-        case .unreachable:return "Stato Windows non verificabile"
+        case .stopped:return L("Windows spento")
+        case .running:return connected ? L("Windows acceso e collegato"):L("Windows acceso · collegamento in attesa")
+        case .unreachable:return L("Stato Windows non verificabile")
         }
     }
     private func acceptMachineState(_ state:MachineRuntimeState){
@@ -226,12 +284,15 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         if state == .stopped,changed {
             awaitingInitialGuest=false;guestContactEstablished=false
             bridge?.disconnect()
-            machine?.closeDesktop();status="Windows spento"
-            launcherDisplays=[];displayStatus="Windows spento"
+            machine?.closeDesktop();showStandby();status=L("Windows spento")
+            launcherDisplays=[];displayStatus=L("Windows spento")
         }else if case .running=state,!connected {
-            if changed {displayStatus="In attesa dello schermo Windows…"}
-            status="Windows acceso · collegamento in attesa"
+            if changed {displayStatus=L("In attesa dello schermo Windows…")}
+            status=L("Windows acceso · collegamento in attesa")
         }
+        if changed,state.pid != nil,window.isVisible,machineOperation == nil,!restarting,
+           machine?.desktopState["visible"] as? Bool != true {showWindows()}
+
     }
     private func startMachineObservation(){
         machineStateTask=Task{@MainActor [weak self] in
@@ -260,6 +321,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         }
     }
     private func configureMachineControllers(){
+        machine.desktopHost=window
         cpuController=RuntimeCPUController(machine:machine)
         machine.beforeDesktop={ [weak cpuController] in try await cpuController?.requireInteractive() }
         network.configure(machine:machine,bridge:bridge,guestBusy:{[weak self] in self?.folderIntegrationBusy ?? true})
@@ -284,7 +346,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     func prepareSharedFolders(){
         guard connected,guestCapabilities["execute"] == true,let machine else{return}
         guard machine.usesSMBFolders else {
-            folderIntegrationStatus="Le cartelle passeranno al nuovo collegamento al prossimo avvio di Windows."
+            folderIntegrationStatus=L("Le cartelle passeranno al nuovo collegamento al prossimo avvio di Windows.")
             return
         }
         folderIntegration.apply(exports:machine.configuration.folderExports,bridge:bridge,directory:machine.directory){[weak self] text,failed,busy in
@@ -316,7 +378,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             try MachineSettingsStore.save(settings,in:machine.directory,machineID:machine.configuration.id,current:machine.configuration.settings,forcePending:machine.configuration.sharedFolders == nil)
             loadVMSettings();settingsFailed=false
             settingsNotice=nil
-            machineOperation="Aggiornamento impostazioni…"
+            machineOperation = .settings
             Task{@MainActor [weak self] in
                 guard let self else{return}
                 defer{self.machineOperation=nil}
@@ -338,13 +400,20 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     @objc func forceStopWindows(){
         guard canStopWindows,let machine,let pid=machineState.pid else{return}
         let alert=NSAlert();alert.alertStyle = .warning
-        alert.messageText="Arrestare forzatamente Windows?"
-        alert.informativeText="Windows e tutte le sue app verranno interrotti immediatamente. Le modifiche non salvate possono andare perse. Usa Spegni Windows per una chiusura normale."
-        alert.addButton(withTitle:"Annulla")
-        alert.addButton(withTitle:"Arresta Windows").hasDestructiveAction=true
-        guard alert.runModal() == .alertSecondButtonReturn else{return}
+        alert.messageText=L("Arrestare forzatamente Windows?")
+        alert.informativeText=L("Windows e tutte le sue app verranno interrotti immediatamente. Le modifiche non salvate possono andare perse. Usa Spegni Windows per una chiusura normale.")
+        alert.addButton(withTitle:L("Annulla"))
+        alert.addButton(withTitle:L("Arresta Windows")).hasDestructiveAction=true
+        settingsPopover.performClose(nil)
+        raiseWindow()
+        alert.beginSheetModal(for:window){[weak self] response in
+            guard response == .alertSecondButtonReturn else{return}
+            self?.confirmedForceStop(machine,pid:pid)
+        }
+    }
+    private func confirmedForceStop(_ machine:VirtualMachineController,pid:Int32){
         guard self.machine === machine,machineState.pid == pid,machineOperation == nil,!restarting else{return}
-        machineStateRevision=UUID();machineOperation="Arresto forzato di Windows…";launcherNotice=nil
+        machineStateRevision=UUID();machineOperation = .forcingStop;launcherNotice=nil
         Task{@MainActor [weak self] in
             guard let self else{return}
             defer{self.machineOperation=nil}
@@ -357,14 +426,14 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             }
             self.acceptMachineState(actual)
             if actual != .stopped {
-                self.launcherNotice="L’arresto di Windows non è confermato. "+(commandError?.localizedDescription ?? "Il processo è ancora attivo.")
+                self.launcherNotice=L("L’arresto di Windows non è confermato. %@",commandError?.localizedDescription ?? L("Il processo è ancora attivo."))
             }
         }
     }
     @objc func showWindows(){
         guard machine != nil,machineOperation == nil,!restarting else{return}
         desktopFailedTarget=nil;launcherNotice=nil
-        machineStateRevision=UUID();machineOperation=machineState == .stopped ? "Avvio di Windows…":"Apertura desktop Windows…"
+        machineStateRevision=UUID();machineOperation=machineState == .stopped ? .starting:.opening
         Task{@MainActor [weak self] in
             guard let self else{return};defer{self.machineOperation=nil}
             do {
@@ -374,18 +443,17 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                 }
                 try await machine.showDesktop()
                 self.acceptMachineState(await machine.observedState())
-                self.launcher.orderOut(nil)
             }
-            catch {self.launcherNotice="Non riesco ad aprire il desktop Windows. "+error.localizedDescription;self.showLauncher()}
+            catch {self.launcherNotice=L("Non riesco ad aprire il desktop Windows. %@",error.localizedDescription);self.raiseWindow()}
         }
     }
     @objc func shutdownWindows(){
         guard canStopWindows,let machine else{return}
-        machineStateRevision=UUID();machineOperation="Richiesta di spegnimento…";launcherNotice=nil
+        machineStateRevision=UUID();machineOperation = .shutdown;launcherNotice=nil
         Task{@MainActor [weak self] in
             guard let self else{return};defer{self.machineOperation=nil}
             do {try await machine.shutdown();self.acceptMachineState(await machine.observedState())}
-            catch {self.launcherNotice="Non riesco a richiedere lo spegnimento. "+error.localizedDescription}
+            catch {self.launcherNotice=L("Non riesco a richiedere lo spegnimento. %@",error.localizedDescription)}
         }
     }
 
@@ -432,13 +500,13 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                 "active":machine?.configuration.folderExports.map{["id":$0.kind.rawValue,"hostPath":$0.hostPath]} ?? [],
                 "selected":vmSettings?.enabledSharedFolders.map(\.rawValue) ?? []]
             localResponse(["ok":true,"result":["connected":connected,"machineRunning":running,
-                "machineState":machineStateLabel,"machineOperation":machineOperation as Any? ?? NSNull(),
+                "machineState":machineStateLabel,"machineOperation":machineOperation?.title as Any? ?? NSNull(),
                 "status":status,"displayStatus":displayStatus,"displaySetupComplete":launcherDisplays.count==1,
                 "memory":memoryState,"cpuIdle":cpuController?.state ?? [:],
                 "networkObservation":network.observationDiagnostics,"sharedDownloads":sharedDownloads,"sharedFolders":folderState,
                 "vmSettings":["pending":settingsPending,"initialMemoryMiB":vmSettings?.initialMemoryMiB ?? 0,"maximumMemoryMiB":vmSettings?.maximumMemoryMiB ?? 0,"cpus":vmSettings?.cpus ?? 0],
                 "capabilities":guestCapabilities,
-                "launcher":["visible":launcher.isVisible,"appearance":launcherAppearance.rawValue,"indicator":launcherWindowsStatus.title],
+                "launcher":["visible":window.isVisible && window.contentView === standby,"appearance":launcherAppearance.rawValue,"indicator":launcherWindowsStatus.title],
                 "desktop":machine?.desktopState ?? [:],"desktopResize":desktopResizeReport,
                 "lastCommandRTTMilliseconds":bridge?.lastRoundTripMilliseconds ?? 0]],reply:reply);return
         }
@@ -505,44 +573,40 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             self?.localBridgeResponse(result,reply:reply)
         }
     }
-    @objc private func toggleRecoveryDisplay(){
-        guard let previous=machine,!restarting else{return}
-        let enabled=previous.configuration.recoveryDisplay != true
+    var graphicsProfile:String? {machine?.configuration.graphics}
+    var recoveryDisplayEnabled:Bool {machine?.configuration.recoveryDisplay == true}
+    var canChangeDisplay:Bool {machine != nil && !restarting && machineOperation == nil}
+    func setRecoveryDisplay(_ enabled:Bool){
+        guard enabled != recoveryDisplayEnabled else{return}
         restartDisplay(graphics:nil,recovery:enabled)
     }
-    @objc private func selectDisplay(_ sender:NSMenuItem){
-        guard let profile=sender.representedObject as? String else{return}
-        guard machine?.configuration.graphics != profile || machine?.configuration.recoveryDisplay == true else{return}
+    func selectDisplay(_ profile:String){
+        guard graphicsProfile != profile || recoveryDisplayEnabled else{return}
         restartDisplay(graphics:profile,recovery:false)
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         if item.action == #selector(showWindows) {return canOpenDesktop}
         if item.action == #selector(forceStopWindows) || item.action == #selector(shutdownWindows) {return canStopWindows}
-        if item.action == #selector(selectDisplay(_:)) || item.action == #selector(toggleRecoveryDisplay) {
-            return machine != nil && !restarting && machineOperation == nil
-        }
         return true
     }
     private func restartDisplay(graphics:String?,recovery:Bool){
-        guard let previous=machine,!restarting,machineOperation == nil else{return}
-        restarting=true;recoveryItem.isEnabled=false;status="Restarting Windows…"
+        guard let previous=machine,canChangeDisplay else{return}
+        restarting=true;status=L("Restarting Windows…")
         Task{@MainActor [weak self] in
             guard let self else{return}
-            defer {self.restarting=false;self.recoveryItem.isEnabled=true}
+            defer {self.restarting=false}
             do {
                 try await previous.shutdown()
                 let deadline=Date().addingTimeInterval(60)
                 while await previous.observedState() != .stopped,Date()<deadline {try await Task.sleep(for:.milliseconds(500))}
                 guard await previous.observedState() == .stopped else {
-                    self.launcherNotice="Windows non si è spento. Salva il lavoro dal desktop Windows.";return
+                    self.launcherNotice=L("Windows non si è spento. Salva il lavoro dal desktop Windows.");return
                 }
-                previous.closeDesktop()
+                previous.closeDesktop();self.showStandby()
                 self.machine=try previous.withDisplay(graphics:graphics,recovery:recovery)
                 self.configureMachineControllers();self.loadVMSettings()
-                self.recoveryItem.state=recovery ? .on:.off
-                for item in self.displayItems {item.state=self.machine.configuration.graphics == item.representedObject as? String ? .on:.off}
                 let machine=try await self.prepareMachineForStart();try await machine.start();try await machine.showDesktop()
-                self.status="Starting Windows…"
+                self.status=L("Starting Windows…")
             }catch {self.launcherNotice=error.localizedDescription}
         }
     }
@@ -555,7 +619,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             self.desktopReadRequest=nil
             if self.desktopReadAgain {self.desktopReadAgain=false;self.readDesktopDisplay();return}
             if case .success(let reply)=result,let snapshot=reply["value"] as? [String:Any] {self.acceptDisplay(snapshot)}
-            else {self.displayStatus="Windows display could not be checked.";self.scheduleDesktopResize()}
+            else {self.displayStatus=L("Windows display could not be checked.");self.scheduleDesktopResize()}
         }
     }
     private var desktopDisplayTarget:DesktopDisplayTarget? {
@@ -688,7 +752,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                 confirmed=monitors
             }
             desktopFailedTarget=nil
-            if launcherNotice=="Windows non ha confermato la risoluzione richiesta." {launcherNotice=nil}
+            if launcherNotice==L("Windows non ha confermato la risoluzione richiesta.") {launcherNotice=nil}
             complete("confirmed",confirmed)
             return
         }
@@ -696,14 +760,14 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         let frame=machine?.desktopState ?? [:]
         let rasterMatches=frame["width"] as? Int == width && frame["height"] as? Int == height
         desktopFailedTarget=target
-        if !rasterMatches {launcherNotice="Windows non ha confermato la risoluzione richiesta."}
+        if !rasterMatches {launcherNotice=L("Windows non ha confermato la risoluzione richiesta.")}
         complete(rasterMatches && target.dpi != nil ? "scaleFailed":"failed")
     }
     private func acceptDisplay(_ snapshot:[String:Any]){
         launcherDisplays=snapshot["displays"] as? [[String:Any]] ?? []
         guard launcherDisplays.count == 1,let primary=launcherDisplays.first,primary["primary"] as? Bool == true,
               let width=primary["width"] as? Int,let height=primary["height"] as? Int else {
-            displayStatus="Schermo Windows non disponibile."
+            displayStatus=L("Schermo Windows non disponibile.")
             return
         }
         desktopConfirmed=NSSize(width:width,height:height)

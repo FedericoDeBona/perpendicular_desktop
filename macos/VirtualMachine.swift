@@ -64,6 +64,7 @@ final class VirtualMachineController {
         guard let desktop else{reply(["ok":false,"error":"The Windows desktop is closed."]);return}
         desktop.probeCursorFrames(background:background,reply:reply)
     }
+    weak var desktopHost:NSWindow?
     private var desktop:DesktopWindow?
     private var displayControl:DesktopConnection?
     private var displayRequest:UUID?
@@ -80,12 +81,12 @@ final class VirtualMachineController {
         if configuration.sharedFolders != nil {try configuration.sharedFolders?.validate()}
         else {try configuration.sharedDownloads?.validate()}
         guard configuration.graphics == nil || ["standard","virtio2D","native3D"].contains(configuration.graphics!) else{
-            throw CocoaError(.coderReadCorrupt,userInfo:[NSLocalizedDescriptionKey:"Unknown Windows graphics configuration."])
+            throw CocoaError(.coderReadCorrupt,userInfo:[NSLocalizedDescriptionKey:L("Unknown Windows graphics configuration.")])
         }
         if let layout=configuration.keyboardLayout {
             guard !layout.isEmpty,layout.utf8.count<=32,layout.utf8.allSatisfy({(97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95}),
                   FileManager.default.fileExists(atPath:runtime.deletingLastPathComponent().appendingPathComponent("share/qemu/keymaps/\(layout)").path) else {
-                throw CocoaError(.coderReadCorrupt,userInfo:[NSLocalizedDescriptionKey:"Unsupported Windows console keyboard layout."])
+                throw CocoaError(.coderReadCorrupt,userInfo:[NSLocalizedDescriptionKey:L("Unsupported Windows console keyboard layout.")])
             }
         }
         if let file=configuration.tpmStateFile {
@@ -93,7 +94,7 @@ final class VirtualMachineController {
             let allowed=directory.appendingPathComponent("Windows/tpm").standardizedFileURL.path+"/"
             guard state.path.hasPrefix(allowed),FileManager.default.fileExists(atPath:state.path),
                   !file.contains(",") else {
-                throw CocoaError(.coderReadCorrupt,userInfo:[NSLocalizedDescriptionKey:"Invalid imported Windows TPM state."])
+                throw CocoaError(.coderReadCorrupt,userInfo:[NSLocalizedDescriptionKey:L("Invalid imported Windows TPM state.")])
             }
         }
         controlSocket = "/tmp/perpendicular-\(getuid())-\(configuration.id.prefix(8)).sock"
@@ -151,7 +152,7 @@ final class VirtualMachineController {
         try withDisplay(graphics:nil,recovery:enabled)
     }
     func withDisplay(graphics:String?,recovery:Bool)throws->VirtualMachineController {
-        guard !isRunning else {throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"Windows must finish shutting down before its display can change."])}
+        guard !isRunning else {throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Windows must finish shutting down before its display can change.")])}
         let file=directory.appendingPathComponent("machine.json")
         guard var value=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any],value["id"] as? String == configuration.id else {
             throw CocoaError(.coderReadCorrupt)
@@ -179,18 +180,17 @@ final class VirtualMachineController {
     func showDesktop() async throws {
         try await start()
         try await beforeDesktop?()
-        if desktopLaunch() != nil {
-            try prepareDesktopWindow()
-            desktop?.configureClipboard(desktopClipboardBridge);desktop?.show();return
+        guard desktopLaunch() != nil else {
+            throw MachineSettings.failure(L("The Windows desktop is unavailable."))
         }
-        let path=directory.appendingPathComponent("qemu-system-aarch64.pid")
-        guard let text=try? String(contentsOf:path,encoding:.utf8),let pid=Int32(text),
-              let application=NSRunningApplication(processIdentifier:pid) else {return}
-        application.unhide();application.activate(options:[])
+        try prepareDesktopWindow()
+        desktop?.configureClipboard(desktopClipboardBridge)
+        desktop?.show()
     }
     private func prepareDesktopWindow() throws {
         guard desktop == nil else{return}
-        desktop=try DesktopWindow(launch:{[weak self] in self?.desktopLaunch()},
+        guard let desktopHost else {throw CocoaError(.executableRuntimeMismatch)}
+        desktop=try DesktopWindow(window:desktopHost,launch:{[weak self] in self?.desktopLaunch()},
             frameKey:"DesktopModeFrame.\(configuration.id)",
             resized:{[weak self] viewport in self?.onDesktopSize?(viewport)})
     }
@@ -211,7 +211,7 @@ final class VirtualMachineController {
         });client.start()
     }
     func finishDesktopResolution(){displayRequest=nil;desktopResolutionPending=false;displayControl?.stop();displayControl=nil;desktop?.finishResolutionChange()}
-    func closeDesktop(){finishDesktopResolution();desktop?.stop();desktop?.window.close();desktop=nil}
+    func closeDesktop(){finishDesktopResolution();desktop?.detach();desktop=nil}
     var usesSMBFolders:Bool {desktopLaunch()?.fileSharing == "smb"}
     private func desktopLaunch()->DesktopLaunch?{
         guard let bytes=try? Data(contentsOf:directory.appendingPathComponent("desktop-launch.json")),bytes.count<8192,
@@ -224,20 +224,20 @@ final class VirtualMachineController {
     func start() async throws {
         switch await observedState() {
         case .running:return
-        case .unreachable:throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"Lo stato della VM non è verificabile. Non avvio una seconda istanza."])
+        case .unreachable:throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Lo stato della VM non è verificabile. Non avvio una seconda istanza.")])
         case .stopped:break
         }
         closeDesktop()
         desktopBootMode=nil
         let vm = directory.appendingPathComponent("Windows")
         guard configuration.graphics != "virtio2D" || configuration.recoveryDisplay == true else {
-            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"The reference 2D experiment is not an available display backend. Choose Standard or Recovery Display."])
+            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("The reference 2D experiment is not an available display backend. Choose Standard or Recovery Display.")])
         }
         let resources=runtime.deletingLastPathComponent().deletingLastPathComponent()
         let native=nativeGraphicsEnabled ? try NativeGraphics(root:resources.appendingPathComponent("Native3D")):nil
         let primary=HostDisplay.primary
         if let native,configuration.dynamicMemory != nil,!native.supportsDynamicMemory {
-            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"This graphics runtime has not been qualified for dynamic RAM. Use the qualified Windows IoT memory runtime."])
+            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("This graphics runtime has not been qualified for dynamic RAM. Use the qualified Windows IoT memory runtime.")])
         }
         let session=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
         let displayDirectory=URL(fileURLWithPath:"/tmp/perpendicular-display-\(getuid())-\(session.prefix(8))")
@@ -256,7 +256,7 @@ final class VirtualMachineController {
             try await Task.sleep(for:.milliseconds(20))
         }
         guard FileManager.default.fileExists(atPath: tpmSocket) else {
-            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "The virtual TPM did not start."])
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: L("The virtual TPM did not start.")])
         }
         func block(_ object: [String: Any]) -> String {
             String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
@@ -338,7 +338,7 @@ final class VirtualMachineController {
         while Date()<readyDeadline {
             if machine?.isRunning != true {
                 if tpm?.isRunning==true{tpm?.terminate()}
-                throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"Windows could not start. See qemu.log in the machine folder."])
+                throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Windows could not start. See qemu.log in the machine folder.")])
             }
             if FileManager.default.fileExists(atPath:controlSocket),case .running=await observedState() {return}
             try await Task.sleep(for:.milliseconds(30))
@@ -346,7 +346,7 @@ final class VirtualMachineController {
         // A live VM can take longer on its first launch. The guest connection
         // and desktop retry report readiness; do not label a slow boot failed.
         guard machine?.isRunning == true else {
-            throw CocoaError(.executableNotLoadable,userInfo:[NSLocalizedDescriptionKey:"Windows stopped while starting."])
+            throw CocoaError(.executableNotLoadable,userInfo:[NSLocalizedDescriptionKey:L("Windows stopped while starting.")])
         }
     }
 
@@ -355,11 +355,11 @@ final class VirtualMachineController {
         let inspect=Process();inspect.executableURL=URL(fileURLWithPath:"/bin/ps");inspect.arguments=["-p",String(pid),"-o","command="]
         let pipe=Pipe();inspect.standardOutput=pipe;try inspect.run()
         let command=String(data:pipe.fileHandleForReading.readDataToEndOfFile(),encoding:.utf8) ?? "";inspect.waitUntilExit()
-        guard command.contains(socket),command.contains(vm.path+"/tpm") else{throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"The saved TPM process does not belong to this machine."])}
+        guard command.contains(socket),command.contains(vm.path+"/tpm") else{throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("The saved TPM process does not belong to this machine.")])}
         kill(pid,SIGTERM)
         let deadline=Date().addingTimeInterval(3)
         while kill(pid,0) == 0,Date()<deadline {try await Task.sleep(for:.milliseconds(30))}
-        guard kill(pid,0) != 0 else{throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"The virtual TPM is still stopping."])}
+        guard kill(pid,0) != 0 else{throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("The virtual TPM is still stopping.")])}
     }
     private func launch(_ name: String, _ arguments: [String], log: String,executable:URL?=nil,environment:[String:String]?=nil) throws -> Process {
         let process = Process()

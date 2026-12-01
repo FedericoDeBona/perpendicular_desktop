@@ -222,7 +222,7 @@ private final class DesktopSurface:NSView {
     @objc func paste(_ sender:Any?){transferClipboard("paste")}
     private func clipboardError(_ message:String){
         guard let window else{return}
-        let alert=NSAlert();alert.messageText="Appunti";alert.informativeText=message;alert.beginSheetModal(for:window)
+        let alert=NSAlert();alert.messageText=L("Appunti");alert.informativeText=message;alert.beginSheetModal(for:window)
     }
     private func transferClipboard(_ action:String){
         guard inputAvailable,!clipboardBusy,window?.isKeyWindow == true,window?.firstResponder === self,let bridge else{return}
@@ -230,7 +230,7 @@ private final class DesktopSurface:NSView {
         var request:[String:Any]=["action":action == "paste" ? "write":"prepare"]
         if action == "paste" {
             guard !board.canReadObject(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]),let text=board.string(forType:.string),!text.contains("\0"),text.utf8.count<=262_144 else{
-                clipboardError("Il trasferimento supporta testo fino a 256 KB. I file non sono ancora supportati.");return
+                clipboardError(L("Il trasferimento supporta testo fino a 256 KB. I file non sono ancora supportati."));return
             }
             request["text"]=text
         }
@@ -255,7 +255,7 @@ private final class DesktopSurface:NSView {
                         if case .failure(let error)=result {self.clipboardError(error.localizedDescription)}
                         return
                     }
-                    guard board.changeCount == version else{self.clipboardError("Gli appunti Mac sono cambiati durante la copia; li ho conservati.");return}
+                    guard board.changeCount == version else{self.clipboardError(L("Gli appunti Mac sono cambiati durante la copia; li ho conservati."));return}
                     board.clearContents();board.setString(text,forType:.string)
                 }
             }
@@ -348,21 +348,16 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     private let resized:(DesktopViewport)->Void
 
     var state:[String:Any] {["visible":visible,"fullScreen":window.styleMask.contains(.fullScreen),"fullScreenTransition":fullScreenTransition,"resolutionPending":pendingResolution != nil,"viewWidth":Int(surface.bounds.width),"viewHeight":Int(surface.bounds.height),"backingScale":window.backingScaleFactor,"nativeActive":nativeActive,"width":Int(surface.source.width),"height":Int(surface.source.height),"nativeReceivedFrames":nativeReceivedFrames,"presentedDrawables":presentedDrawables,"lastNativeReceiveHostSeconds":lastNativeReceiveSeconds,"lastPresentationHostSeconds":lastPresentationSeconds,"usesDesktopCursor":surface.usesDesktopCursor,"cursorShape":cursorName as Any? ?? NSNull(),"cursorTracking":cursorLease != nil]}
-    init(launch:@escaping ()->DesktopLaunch?,frameKey:String?,resized:@escaping (DesktopViewport)->Void)throws{
+    init(window:NSWindow,launch:@escaping ()->DesktopLaunch?,frameKey:String?,resized:@escaping (DesktopViewport)->Void)throws{
         self.launch=launch;self.frameKey=frameKey;self.resized=resized;surface=DesktopSurface(renderer:try WindowRenderer(opaque:true))
-        window=NSWindow(contentRect:NSRect(x:140,y:120,width:960,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        self.window=window
         super.init()
         surface.renderer.onPresented={ [weak self] _ in
             guard let self else{return}
             self.presentedDrawables &+= 1
             self.lastPresentationSeconds=ProcessInfo.processInfo.systemUptime
         }
-        window.title="Desktop Windows";window.isReleasedWhenClosed=false;window.contentView=surface;window.delegate=self
         surface.onResize={ [weak self] in self?.publishSize() }
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        window.backgroundColor = .black
-        window.minSize=NSSize(width:480,height:320);window.acceptsMouseMovedEvents=true
-        restoreFrame()
     }
     func configureClipboard(_ bridge:GuestBridge?){surface.bridge=bridge}
     private var cursorEligible:Bool {
@@ -434,12 +429,13 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                      "framesWithMarks":marked,"samples":probe.samples]])
     }
     var viewport:DesktopViewport? {
-        let pixels=surface.convertToBacking(surface.bounds).size
+        guard let content=window.contentView else{return nil}
+        let pixels=content.convertToBacking(content.bounds).size
         guard pixels.width>0,pixels.height>0 else{return nil}
         return DesktopViewport(pixels:pixels,backingScale:window.backingScaleFactor)
     }
-    private func restoreFrame(){
-        guard let frameKey,let saved=UserDefaults.standard.string(forKey:frameKey) else{return}
+    static func restoreFrame(of window:NSWindow,key:String){
+        guard let saved=UserDefaults.standard.string(forKey:key) else{return}
         let frame=NSRectFromString(saved)
         guard frame.minX.isFinite,frame.minY.isFinite,frame.width.isFinite,frame.height.isFinite,
               frame.width>=window.minSize.width,frame.height>=window.minSize.height else{return}
@@ -470,6 +466,13 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     }
     func finishResolutionChange(){pendingResolution=nil;surface.inputAvailable=true;refreshCursorLease()}
     func show(){
+        if window.contentView !== surface {
+            window.contentView=surface
+            window.delegate=self
+            window.title=L("Desktop Windows")
+            window.backgroundColor = .black
+        }
+        if window.isMiniaturized {window.deminiaturize(nil)}
         visible=true;window.makeKeyAndOrderFront(nil);window.makeFirstResponder(surface)
         NSApp.activate(ignoringOtherApps:true);connect();surface.onResize?()
         refreshCursorLease()
@@ -483,6 +486,10 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
         connectionID=nil;readerID=nil;surface.connection=nil
         desktop?.stop();desktop=nil;native?.stop();native=nil;nativeActive=false;surface.renderer.clear()
     }
+    func detach(){
+        stop()
+        if window.delegate === self {window.delegate=nil}
+    }
     private func connect(){
         guard visible,desktop == nil || native == nil,let launch=launch() else{return}
         if desktop == nil {
@@ -491,13 +498,13 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                 guard let self,self.visible,self.connectionID == id,!self.nativeActive,self.pendingResolution == nil else{return}
                 self.surface.source=NSSize(width:width,height:height)
                 self.surface.renderer.present(pixels,width:width,height:height)
-                if self.window.title != "Desktop Windows" {self.window.title="Desktop Windows"}
+                if self.window.title != L("Desktop Windows") {self.window.title=L("Desktop Windows")}
             },layout:{[weak self] screen in
                 guard let self,self.connectionID == id,!self.nativeActive else{return};self.surface.inputScreen=screen
             },failed:{[weak self] message in
                 guard let self,self.connectionID == id else{return}
                 self.desktop=nil;self.surface.connection=nil;self.releaseCursorLease()
-                if !self.nativeActive {self.window.title="Desktop Windows — \(message)"}
+                if !self.nativeActive {self.window.title=L("Desktop Windows — %@",message)}
             })
             desktop=client;surface.connection=client;client.start()
         }
@@ -518,7 +525,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                 self.sampleCursorFrame(frame)
                 self.surface.renderer.present(frame)
                 if firstFrame {self.publishSize()}
-                if self.window.title != "Desktop Windows" {self.window.title="Desktop Windows"}
+                if self.window.title != L("Desktop Windows") {self.window.title=L("Desktop Windows")}
             },failed:{[weak self] message in
                 guard let self,self.readerID == id else{return}
                 let wasNative=self.nativeActive
@@ -534,7 +541,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                         guard let self,self.visible,self.pendingResolution != nil,self.native == nil else{return}
                         self.connect()
                     }
-                }else{self.window.title="Desktop Windows — \(message)"}
+                }else{self.window.title=L("Desktop Windows — %@",message)}
             })
             native=reader;reader.start()
         }

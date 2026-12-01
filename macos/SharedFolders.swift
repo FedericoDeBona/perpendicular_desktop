@@ -6,12 +6,12 @@ enum SharedFolderKind:String,CaseIterable,Codable,Sendable,Identifiable {
     var id:String {rawValue}
     var title:String {
         switch self {
-        case .desktop:return "Scrivania"
-        case .documents:return "Documenti"
-        case .downloads:return "Download"
-        case .pictures:return "Immagini"
-        case .music:return "Musica"
-        case .videos:return "Video"
+        case .desktop:return L("Scrivania")
+        case .documents:return L("Documenti")
+        case .downloads:return L("Download")
+        case .pictures:return L("Immagini")
+        case .music:return L("Musica")
+        case .videos:return L("Video")
         }
     }
     var windowsName:String {
@@ -57,7 +57,7 @@ struct SharedFolderExport:Codable,Equatable,Sendable {
     /// Opening the directory may wait for the user's Files and Folders consent.
     func requestAccess()throws {
         guard let directory=opendir(hostPath) else {
-            throw MachineSettings.failure("Consenti l’accesso alla cartella \(kind.title) del Mac prima di avviare Windows.")
+            throw MachineSettings.failure(L("Consenti l’accesso alla cartella %@ del Mac prima di avviare Windows.",kind.title))
         }
         closedir(directory)
     }
@@ -65,7 +65,7 @@ struct SharedFolderExport:Codable,Equatable,Sendable {
         let root=URL(fileURLWithPath:hostPath).standardizedFileURL
         guard hostPath.hasPrefix("/"),root.path == hostPath,
               !hostPath.contains(","),!hostPath.contains("\n") else {
-            throw MachineSettings.failure("Il percorso della cartella \(kind.title) non è valido.")
+            throw MachineSettings.failure(L("Il percorso della cartella %@ non è valido.",kind.title))
         }
         if createIfMissing,!FileManager.default.fileExists(atPath:hostPath),root == kind.hostDirectory {
             try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
@@ -75,7 +75,7 @@ struct SharedFolderExport:Codable,Equatable,Sendable {
         var directory:ObjCBool=false
         guard FileManager.default.fileExists(atPath:hostPath,isDirectory:&directory),directory.boolValue,
               FileManager.default.isReadableFile(atPath:hostPath),FileManager.default.isWritableFile(atPath:hostPath) else {
-            throw MachineSettings.failure("Consenti l’accesso alla cartella \(kind.title) del Mac prima di avviare Windows.")
+            throw MachineSettings.failure(L("Consenti l’accesso alla cartella %@ del Mac prima di avviare Windows.",kind.title))
         }
     }
 }
@@ -84,7 +84,7 @@ struct SharedFoldersConfiguration:Codable,Equatable,Sendable {
     let folders:[SharedFolderExport]
     func validate()throws {
         guard folders.count<=SharedFolderKind.allCases.count,Set(folders.map(\.kind)).count == folders.count else {
-            throw MachineSettings.failure("La selezione delle cartelle Mac non è valida.")
+            throw MachineSettings.failure(L("La selezione delle cartelle Mac non è valida."))
         }
         for folder in folders {try folder.validate()}
     }
@@ -95,7 +95,7 @@ struct SharedDownloadsConfiguration:Codable {
     let hostPath:String
     let tag:String
     func validate()throws {
-        guard tag == SharedFolderKind.downloads.tag else {throw MachineSettings.failure("Configurazione Download non valida.")}
+        guard tag == SharedFolderKind.downloads.tag else {throw MachineSettings.failure(L("Configurazione Download non valida."))}
         try SharedFolderExport(kind:.downloads,hostPath:hostPath).validate()
     }
 }

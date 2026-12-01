@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 1 dicembre — Finestra unica e interfaccia in italiano e inglese
+
+- **Implementazione.** La stessa finestra nativa ospita l'avvio e il desktop Windows. La barra del titolo contiene il pannello Impostazioni e il menu di alimentazione. Impostazioni include le opzioni dello schermo e la modalità di recupero. Menu, impostazioni, stato e messaggi Perpendicular provengono dai cataloghi italiano e inglese, inclusi i testi macOS per l'accesso alle cartelle.
+- **Prova preliminare .106 nell'app principale.** Dopo arresto normale e installazione firmata, controllati il pulsante di avvio, le impostazioni e il menu spento in inglese. In italiano il menu Finestra elencava una sola finestra prima dell'avvio e sul desktop. Impostazioni e menu di alimentazione si sono aperti dalla barra sul desktop. Il servizio si è collegato a 45,6 s dal primo campione host. L'adattamento ha confermato 2940×1766 a 200% dopo la procedura di compatibilità di 16,8 s. Verificati 451 file e 116 link del runtime effettivo, l'eseguibile del servizio Windows e gli hash delle otto DLL OpenGL, x86 e video nella VM.
+- **Prova negativa.** Il comando macOS «Esci da Perpendicular» durante la verifica di riconnessione ha fatto terminare anche QEMU con SIGTERM. Il monitor è scomparso e l'app ha mostrato Windows spento. Ricorrenza di SYS-001. Al lancio ordinario successivo la lingua di macOS ha selezionato l'italiano e Windows è stato avviato di nuovo dalla finestra.
+
 ## 1 dicembre — Perpendicular solo desktop Windows
 
 - **Implementazione.** Launcher 0.2.105 per apertura del desktop, spegnimento e impostazioni. Prima dell'azione esplicita Windows resta spento. Rimossi front-end delle singole app, catalogo, trasferimenti, uscite dedicate, ricevitore WGC, hook Windows, trasporto delle immagini e controlli relativi. Conservati input e scanout desktop, cartelle, rete, appunti e identità PCI primaria già usata dalla VM. Le ricette storiche restano legate ai binari grafici qualificati.

@@ -72,7 +72,7 @@ final class RuntimeCPUController {
                 arguments:["path":"/machine","property":"perp-idle-wfi-stats"],expectedUUID:id,expectedPID:pid)
             guard let text=result as? String,let data=text.data(using:.utf8),
                   let value=try JSONSerialization.jsonObject(with:data) as? [String:Any],
-                  value["version"] as? Int == 1 else{throw failure("Invalid idle CPU capability.")}
+                  value["version"] as? Int == 1 else{throw failure(L("Invalid idle CPU capability."))}
             return value
         }
         do {_=try stats()}
@@ -85,7 +85,7 @@ final class RuntimeCPUController {
             arguments:["path":"/machine","property":"perp-idle-wfi","value":idle],expectedUUID:id,expectedPID:pid)
         let value=try stats(),expected=idle ? 250_000:2_000_000
         guard value["idle"] as? Bool == idle,value["busyNanoseconds"] as? Int == expected else {
-            throw failure("The requested CPU waiting mode was not confirmed.")
+            throw failure(L("The requested CPU waiting mode was not confirmed."))
         }
         return Applied(supported:true,idle:idle,busy:expected)
     }

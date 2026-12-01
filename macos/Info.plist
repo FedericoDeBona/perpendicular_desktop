@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>it</string></array>
 <key>CFBundleName</key><string>Perpendicular</string>
 <key>CFBundleDisplayName</key><string>Perpendicular</string>
 <key>CFBundleExecutable</key><string>Perpendicular</string>
 <key>CFBundleIdentifier</key><string>com.perpendicular.restart</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.2.105</string>
+    <key>CFBundleShortVersionString</key><string>0.2.107</string>
 <key>CFBundleIconFile</key><string>Perpendicular</string>
 <key>CFBundleIconName</key><string>Perpendicular</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDownloadsFolderUsageDescription</key><string>Consente a Windows di aprire e salvare direttamente nella cartella Download del Mac.</string>
-<key>NSDesktopFolderUsageDescription</key><string>Consente a Windows di usare la stessa Scrivania del Mac.</string>
-<key>NSDocumentsFolderUsageDescription</key><string>Consente a Windows di aprire e salvare direttamente nei Documenti del Mac.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Lets Windows open and save files directly in the Mac Downloads folder.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Lets Windows use the Mac Desktop folder.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Lets Windows open and save files directly in the Mac Documents folder.</string>
 </dict></plist>

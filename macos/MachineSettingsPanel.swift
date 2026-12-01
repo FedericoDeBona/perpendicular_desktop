@@ -1,16 +1,12 @@
 import SwiftUI
 
-extension Notification.Name {
-    static let launcherShowSettings=Notification.Name("PerpendicularLauncherShowSettings")
-}
-
 @MainActor
 struct MachineSettingsPanel:View {
     @ObservedObject var model:ApplicationModel
     @State private var page=Page.general
     @State private var advanced=false
     private enum Page:String,CaseIterable,Identifiable {
-        case general="Generali",system="Sistema",sharing="Condivisione",network="Rete"
+        case general="Generali",system="Sistema",display="Display",sharing="Condivisione",network="Rete"
         var id:Self {self}
     }
     private func number(_ key:WritableKeyPath<MachineSettings,Int>)->Binding<Int>{
@@ -31,16 +27,17 @@ struct MachineSettingsPanel:View {
     }
     var body:some View {
         VStack(spacing:0){
-            Picker("Sezione",selection:$page){ForEach(Page.allCases){Text($0.rawValue).tag($0)}}
+            Picker(L("Sezione"),selection:$page){ForEach(Page.allCases){Text(L($0.rawValue)).tag($0)}}
                 .pickerStyle(.segmented).labelsHidden().padding(.horizontal,28).padding(.vertical,18)
             ScrollView {
                 VStack(alignment:.leading,spacing:16){
                     if (page == .system || page == .sharing) && !model.canEditVMSettings {
-                        Label("Spegni Windows per modificare queste impostazioni.",systemImage:"lock")
+                        Label(L("Spegni Windows per modificare queste impostazioni."),systemImage:"lock")
                             .font(.system(size:12)).foregroundStyle(.secondary)
                     }
                     switch page {
                     case .general:general
+                    case .display:display
                     case .network:NetworkSettingsPanel(network:model.network)
                     case .sharing:if model.vmSettings != nil {sharing}else{unavailable}
                     case .system:if let settings=model.vmSettings {system(settings)}else{unavailable}
@@ -52,8 +49,9 @@ struct MachineSettingsPanel:View {
                     .frame(maxWidth:.infinity)
             }
         }
+        .preferredColorScheme(model.launcherAppearance.scheme)
     }
-    private var unavailable:some View {Text("Impostazioni di Windows non disponibili.").foregroundStyle(.secondary)}
+    private var unavailable:some View {Text(L("Impostazioni di Windows non disponibili.")).foregroundStyle(.secondary)}
     private func card<Content:View>(@ViewBuilder content:()->Content)->some View {
         VStack(alignment:.leading,spacing:0,content:content)
             .padding(16).frame(maxWidth:.infinity,alignment:.leading)
@@ -63,9 +61,9 @@ struct MachineSettingsPanel:View {
     private var general:some View {
         card {
             HStack {
-                Label("Tema",systemImage:"circle.lefthalf.filled").font(.system(size:13,weight:.medium))
+                Label(L("Tema"),systemImage:"circle.lefthalf.filled").font(.system(size:13,weight:.medium))
                 Spacer()
-                Picker("Tema",selection:Binding(get:{model.launcherAppearance},set:model.setLauncherAppearance)){
+                Picker(L("Tema"),selection:Binding(get:{model.launcherAppearance},set:model.setLauncherAppearance)){
                     ForEach(LauncherAppearance.allCases){Text($0.title).tag($0)}
                 }.labelsHidden().pickerStyle(.segmented).frame(width:240)
             }
@@ -82,33 +80,50 @@ struct MachineSettingsPanel:View {
                 }
             }.disabled(!model.canEditVMSettings)
             if model.folderIntegrationFailed {
-                Button("Riprova collegamento"){model.prepareSharedFolders()}.disabled(!model.connected || model.folderIntegrationBusy).help(model.folderIntegrationStatus)
+                Button(L("Riprova collegamento")){model.prepareSharedFolders()}.disabled(!model.connected || model.folderIntegrationBusy).help(model.folderIntegrationStatus)
             }
+        }
+    }
+    private var display:some View {
+        VStack(alignment:.leading,spacing:12){
+            card {
+                Picker(L("Display"),selection:Binding(get:{model.graphicsProfile ?? ""},set:model.selectDisplay)){
+                    if model.graphicsProfile != "standard",model.graphicsProfile != "native3D" {
+                        Text(L("Current configuration")).tag(model.graphicsProfile ?? "")
+                    }
+                    Text(L("Standard")).tag("standard")
+                    Text(L("Experimental 3D")).tag("native3D")
+                }
+                Divider().padding(.vertical,14)
+                Toggle(L("Recovery Display"),isOn:Binding(get:{model.recoveryDisplayEnabled},set:model.setRecoveryDisplay))
+                    .toggleStyle(.switch).controlSize(.mini)
+            }.disabled(!model.canChangeDisplay)
+            Text(L("Changing the display starts or restarts Windows.")).font(.footnote).foregroundStyle(.secondary)
         }
     }
     private func system(_ settings:MachineSettings)->some View {
         card {
             HStack {
-                Label("Processori",systemImage:"cpu")
+                Label(L("Processori"),systemImage:"cpu")
                 Spacer()
-                Picker("Processori",selection:number(\.cpus)){
+                Picker(L("Processori"),selection:number(\.cpus)){
                     ForEach(1...MachineSettings.cpuLimit,id:\.self){Text("\($0)").tag($0)}
                 }.labelsHidden().frame(width:110)
             }
             Divider().padding(.vertical,14)
             HStack {
-                Label("RAM massima",systemImage:"memorychip")
+                Label(L("RAM massima"),systemImage:"memorychip")
                 Spacer()
-                Picker("RAM massima",selection:number(\.maximumMemoryMiB)){
+                Picker(L("RAM massima"),selection:number(\.maximumMemoryMiB)){
                     ForEach(choices(from:settings.initialMemoryMiB,through:min(MachineSettings.memoryLimitMiB,settings.initialMemoryMiB+8192),current:settings.maximumMemoryMiB),id:\.self){Text(memory($0)).tag($0)}
                 }.labelsHidden().frame(width:110)
             }
             Divider().padding(.vertical,14)
-            DisclosureGroup("Avanzate",isExpanded:$advanced){
+            DisclosureGroup(L("Avanzate"),isExpanded:$advanced){
                 HStack {
-                    Text("RAM all’avvio")
+                    Text(L("RAM all’avvio"))
                     Spacer()
-                    Picker("RAM all’avvio",selection:number(\.initialMemoryMiB)){
+                    Picker(L("RAM all’avvio"),selection:number(\.initialMemoryMiB)){
                         ForEach(choices(from:max(1024,settings.maximumMemoryMiB-8192),through:settings.maximumMemoryMiB,current:settings.initialMemoryMiB),id:\.self){Text(memory($0)).tag($0)}
                     }.labelsHidden().frame(width:110)
                 }.padding(.top,12)

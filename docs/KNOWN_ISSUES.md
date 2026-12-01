@@ -628,6 +628,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### SYS-001 — Arresto HVF durante riavvio o arresto
 
+- **1 dicembre, main .106:** il comando macOS «Esci da Perpendicular» ha terminato anche QEMU con SIGTERM. Il monitor è scomparso e Perpendicular ha mostrato «Spento» al rilancio. Il comportamento riproduce il problema d'uscita già registrato. Questa prova non identifica il processo che ha inviato il segnale. [Diario](VERIFICATION.md#1-dicembre--finestra-unica-e-interfaccia-in-italiano-e-inglese)
+
 - **26 novembre, secondo episodio:** l'uscita mirata del PID del solo frontend ha lasciato QEMU temporaneamente vivo, poi QEMU ha ricevuto SIGTERM da `loginwindow`. Lo scambio del bundle si è annullato. QCOW2 in sola lettura con zero errori, installazione .89 a VM offline e nuovo avvio riusciti. [Diario](VERIFICATION.md#26-novembre--puntatore-mac-con-forma-windows)
 
 - **26 novembre:** durante l'uscita dal frontend .87 tramite «Quit and Keep Windows», QEMU è terminato per SIGTERM da `loginwindow`, come nei campioni del 27 e 30 ottobre. L'intenzione di mantenere la sessione non è stata soddisfatta. Nessuna nuova causa isolata. Il controllo QCOW2 in sola lettura ha restituito zero errori e la main è tornata operativa con la .88. [Diario](VERIFICATION.md#26-novembre--puntatore-e-scroll-in-desktop-mode)

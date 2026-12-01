@@ -1,0 +1,3 @@
+"NSDownloadsFolderUsageDescription" = "Lets Windows open and save files directly in the Mac Downloads folder.";
+"NSDesktopFolderUsageDescription" = "Lets Windows use the Mac Desktop folder.";
+"NSDocumentsFolderUsageDescription" = "Lets Windows open and save files directly in the Mac Documents folder.";

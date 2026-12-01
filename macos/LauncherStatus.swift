@@ -1,5 +1,19 @@
 import SwiftUI
 
+enum MachineOperation {
+    case starting, opening, shutdown, forcingStop, settings
+
+    var title:String {
+        switch self {
+        case .starting:L("Avvio di Windows…")
+        case .opening:L("Apertura desktop Windows…")
+        case .shutdown:L("Richiesta di spegnimento…")
+        case .forcingStop:L("Arresto forzato di Windows…")
+        case .settings:L("Aggiornamento impostazioni…")
+        }
+    }
+}
+
 struct LauncherWindowsStatus {
     enum Kind {case off,starting,preparing,connected,stopping,restarting,busy,attention,disconnected,unknown}
     let kind:Kind
@@ -17,26 +31,26 @@ struct LauncherWindowsStatus {
     }}
 
     /// QEMU can be running while Windows is still starting or reconnecting.
-    static func resolve(running:Bool?,operation:String?=nil,restarting:Bool=false,
+    static func resolve(running:Bool?,operation:MachineOperation?=nil,restarting:Bool=false,
                         connected:Bool=false,awaitingGuest:Bool=false,contactEstablished:Bool=false,
                         warning:(title:String,detail:String)?=nil)->Self {
         if let operation {
-            if operation == "Avvio di Windows…" {return .init(kind:.starting,title:"In avvio",detail:"Avvio di Windows in corso.")}
-            if operation == "Richiesta di spegnimento…" || operation == "Arresto forzato di Windows…" {
-                return .init(kind:.stopping,title:"Spegnimento",detail:operation)
+            switch operation {
+            case .starting:return .init(kind:.starting,title:L("In avvio"),detail:L("Avvio di Windows in corso."))
+            case .shutdown,.forcingStop:return .init(kind:.stopping,title:L("Spegnimento"),detail:operation.title)
+            case .opening:return .init(kind:.preparing,title:L("Preparazione desktop"),detail:operation.title)
+            case .settings:return .init(kind:.busy,title:L("Aggiornamento impostazioni"),detail:operation.title)
             }
-            if operation == "Apertura desktop Windows…" {return .init(kind:.preparing,title:"Preparazione desktop",detail:operation)}
-            return .init(kind:.busy,title:"Aggiornamento impostazioni",detail:operation)
         }
-        if restarting {return .init(kind:.restarting,title:"Riavvio",detail:"Attendo il nuovo collegamento con Windows.")}
-        guard let running else {return .init(kind:.unknown,title:"Stato sconosciuto",detail:"Non riesco a verificare se Windows è acceso o spento.")}
-        guard running else {return .init(kind:.off,title:"Spento",detail:"Windows è spento.")}
+        if restarting {return .init(kind:.restarting,title:L("Riavvio"),detail:L("Attendo il nuovo collegamento con Windows."))}
+        guard let running else {return .init(kind:.unknown,title:L("Stato sconosciuto"),detail:L("Non riesco a verificare se Windows è acceso o spento."))}
+        guard running else {return .init(kind:.off,title:L("Spento"),detail:L("Windows è spento."))}
         if !connected {
-            if awaitingGuest {return .init(kind:.starting,title:"In avvio",detail:"Windows è in esecuzione; attendo il collegamento iniziale.")}
-            if !contactEstablished {return .init(kind:.preparing,title:"Collegamento a Windows",detail:"Attendo il primo collegamento con Windows.")}
-            return .init(kind:.disconnected,title:"Collegamento perso",detail:"Windows è ancora acceso. Sto ripristinando il collegamento.")
+            if awaitingGuest {return .init(kind:.starting,title:L("In avvio"),detail:L("Windows è in esecuzione; attendo il collegamento iniziale."))}
+            if !contactEstablished {return .init(kind:.preparing,title:L("Collegamento a Windows"),detail:L("Attendo il primo collegamento con Windows."))}
+            return .init(kind:.disconnected,title:L("Collegamento perso"),detail:L("Windows è ancora acceso. Sto ripristinando il collegamento."))
         }
         if let warning {return .init(kind:.attention,title:warning.title,detail:warning.detail)}
-        return .init(kind:.connected,title:"Acceso",detail:"Windows è acceso e collegato.")
+        return .init(kind:.connected,title:L("Acceso"),detail:L("Windows è acceso e collegato."))
     }
 }

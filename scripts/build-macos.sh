@@ -17,6 +17,13 @@ if [[ "${SKIP_RUNTIME:-0}" != 1 ]]; then
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Guest"
 cp macos/Info.plist "$app/Contents/Info.plist"
+for language in en it; do
+    catalog="macos/Resources/$language.lproj"
+    destination="$app/Contents/Resources/$language.lproj"
+    plutil -lint "$catalog/Localizable.strings" "$catalog/InfoPlist.strings"
+    mkdir -p "$destination"
+    cp "$catalog/"*.strings "$destination/"
+done
 # Retain this computer's explicit VM selection when reusing its installed app.
 # Only the path is copied; machine settings, disks and credentials stay private.
 python3 - "$app/Contents/Info.plist" "$runtime_app/Contents/Info.plist" <<'PY'
@@ -40,7 +47,7 @@ xcrun swiftc -swift-version 6 -O -parse-as-library -target arm64-apple-macosx14.
     -import-objc-header macos/NativeTransport/bridge.h .build/native-transport.o \
     macos/RuntimeStore.swift macos/PipelineTrace.swift macos/NativeGraphics.swift macos/NativeDisplay.swift macos/DesktopConnection.swift macos/DesktopWindow.swift \
     macos/VirtualMachine.swift macos/SharedFolders.swift macos/SambaServer.swift macos/SharedFolderIntegration.swift macos/MachineControl.swift macos/MachineSettings.swift macos/MachineSettingsPanel.swift macos/NetworkSettings.swift macos/NetworkSettingsPanel.swift macos/MemoryUnplugProgress.swift macos/MemoryReleaseBudget.swift macos/MemoryControl.swift macos/GuestBridge.swift macos/MacLocalControl.swift macos/HostDisplay.swift \
-    macos/CPUControl.swift macos/WindowRenderer.swift macos/LauncherStatus.swift macos/Launcher.swift macos/App.swift \
+    macos/CPUControl.swift macos/WindowRenderer.swift macos/Localization.swift macos/LauncherStatus.swift macos/Launcher.swift macos/App.swift \
     -o "$app/Contents/MacOS/Perpendicular"
 cp "$guest" guest/install.ps1 guest/install.cmd "$app/Contents/Resources/Guest/"
 cp guest/apply-shared-folders.ps1 guest/configure-shared-folders.ps1 guest/connect-shared-folders.ps1 guest/retire-shared-files.ps1 guest/configure-smb-cache.ps1 guest/install-shared-folders.ps1 "$app/Contents/Resources/Guest/"

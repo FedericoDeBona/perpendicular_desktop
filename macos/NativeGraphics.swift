@@ -30,17 +30,17 @@ struct NativeGraphics {
               ((value["renderer_control_version"] as? Int == 3) == (value["resource_retirement"] as? Int == 1)),
               let files=value["files"] as? [String:String],files.count<=64,
               ["bin/qemu-system-aarch64","bin/virgl_render_server","lib/libdxmt-native.dylib","lib/libvirglrenderer.1.dylib"].allSatisfy({files[$0] != nil}) else{
-            throw Self.failure("The Windows graphics runtime is incomplete or incompatible.")
+            throw Self.failure(L("The Windows graphics runtime is incomplete or incompatible."))
         }
         for (path,expected) in files {
-            guard !path.hasPrefix("/"),!path.split(separator:"/").contains("..") else{throw Self.failure("Invalid graphics runtime path.")}
+            guard !path.hasPrefix("/"),!path.split(separator:"/").contains("..") else{throw Self.failure(L("Invalid graphics runtime path."))}
             let data=try Data(contentsOf:root.appendingPathComponent(path),options:.mappedIfSafe)
             let actual=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
-            guard actual == expected else{throw Self.failure("The Windows graphics runtime has changed: \(path)")}
+            guard actual == expected else{throw Self.failure(L("The Windows graphics runtime has changed: %@",path))}
         }
         if value["venus_version"] != nil {
             guard value["venus_version"] as? Int == 1,files["lib/libMoltenVK.dylib"] != nil else {
-                throw Self.failure("The Windows OpenGL backend is incomplete.")
+                throw Self.failure(L("The Windows OpenGL backend is incomplete."))
             }
         }
         manifest=value

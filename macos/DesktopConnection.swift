@@ -117,22 +117,22 @@ final class DesktopConnection:@unchecked Sendable {
     private var isStopped:Bool {state.lock();defer{state.unlock()};return stopped}
     private func failure(_ text:String)->NSError {NSError(domain:"Desktop",code:1,userInfo:[NSLocalizedDescriptionKey:text])}
     private func read(_ count:Int)throws->Data {
-        guard count>=0,count<=8_388_608*4 else{throw failure("The desktop update is too large.")}
+        guard count>=0,count<=8_388_608*4 else{throw failure(L("The desktop update is too large."))}
         if count == 0 {return Data()}
         var bytes=Data(count:count)
         try bytes.withUnsafeMutableBytes{buffer in
             var offset=0
             while offset<count {
-                if isStopped {throw failure("The desktop connection closed.")}
+                if isStopped {throw failure(L("The desktop connection closed."))}
                 var descriptor=pollfd(fd:fd,events:Int16(POLLIN),revents:0)
                 let result=poll(&descriptor,1,200)
                 if result<0 && errno == EINTR {continue}
-                guard result>=0 else{throw failure("The desktop disconnected.")}
+                guard result>=0 else{throw failure(L("The desktop disconnected."))}
                 if result == 0 {
                     state.lock();let expectingPixels=ready && updates;state.unlock()
                     let now=ProcessInfo.processInfo.systemUptime
                     if expectingPixels {
-                        if now-lastReadAt>8 {throw failure("The desktop stopped updating. Reconnecting…")}
+                        if now-lastReadAt>8 {throw failure(L("The desktop stopped updating. Reconnecting…"))}
                         if count == 1,offset == 0,now-lastReadAt>2,now-lastRefreshAt>2 {
                             lastRefreshAt=now;try request(incremental:false)
                         }
@@ -140,7 +140,7 @@ final class DesktopConnection:@unchecked Sendable {
                     continue
                 }
                 let received=recv(fd,buffer.baseAddress!.advanced(by:offset),min(count-offset,65536),0)
-                guard received>0 else{throw failure("The desktop disconnected.")}
+                guard received>0 else{throw failure(L("The desktop disconnected."))}
                 lastReadAt=ProcessInfo.processInfo.systemUptime;offset+=received
             }
         }
@@ -148,12 +148,12 @@ final class DesktopConnection:@unchecked Sendable {
     }
     private func write(_ data:Data)throws {
         writeLock.lock();defer{writeLock.unlock()}
-        guard fd>=0,!isStopped else{throw failure("The desktop disconnected.")}
+        guard fd>=0,!isStopped else{throw failure(L("The desktop disconnected."))}
         try data.withUnsafeBytes{buffer in
             var offset=0
             while offset<data.count {
                 let sent=Darwin.send(fd,buffer.baseAddress!.advanced(by:offset),data.count-offset,0)
-                guard sent>0 else{throw failure("Cannot send desktop input.")};offset+=sent
+                guard sent>0 else{throw failure(L("Cannot send desktop input."))};offset+=sent
             }
         }
     }
@@ -167,7 +167,7 @@ final class DesktopConnection:@unchecked Sendable {
     }
     private func setScreen(_ value:DesktopScreen)throws {
         guard value.width>0,value.height>0,value.width<=4096,value.height<=4096,value.width<=8_388_608/value.height else{
-            throw failure("Unsupported desktop dimensions.")
+            throw failure(L("Unsupported desktop dimensions."))
         }
         state.lock();let changed=screen.width != value.width || screen.height != value.height || screen.x != value.x || screen.y != value.y
         screen=value;state.unlock()
@@ -177,26 +177,26 @@ final class DesktopConnection:@unchecked Sendable {
     private func run(){
         do {
             let socket=Darwin.socket(AF_UNIX,SOCK_STREAM,0)
-            guard socket>=0 else{throw failure("Cannot open the Windows desktop.")}
+            guard socket>=0 else{throw failure(L("Cannot open the Windows desktop."))}
             writeLock.lock();fd=socket;writeLock.unlock()
             defer{writeLock.lock();Darwin.close(socket);fd = -1;writeLock.unlock()}
             var address=sockaddr_un();address.sun_family=sa_family_t(AF_UNIX)
             let pathBytes=Array(path.utf8)+[0]
-            guard pathBytes.count<=MemoryLayout.size(ofValue:address.sun_path) else{throw failure("Desktop socket path is too long.")}
+            guard pathBytes.count<=MemoryLayout.size(ofValue:address.sun_path) else{throw failure(L("Desktop socket path is too long."))}
             withUnsafeMutableBytes(of:&address.sun_path){$0.copyBytes(from:pathBytes)}
             let connected=withUnsafePointer(to:&address){$0.withMemoryRebound(to:sockaddr.self,capacity:1){connect(socket,$0,socklen_t(MemoryLayout<sockaddr_un>.size))}}
-            guard connected == 0 else{throw failure("Windows is preparing its desktop.")}
+            guard connected == 0 else{throw failure(L("Windows is preparing its desktop."))}
             var yes:Int32=1;_=setsockopt(socket,SOL_SOCKET,SO_NOSIGPIPE,&yes,socklen_t(MemoryLayout<Int32>.size))
             var timeout=timeval(tv_sec:3,tv_usec:0);_=setsockopt(socket,SOL_SOCKET,SO_SNDTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size))
             let banner=try read(12)
-            guard String(data:banner,encoding:.ascii)?.hasPrefix("RFB 003.") == true else{throw failure("Unsupported desktop protocol.")}
+            guard String(data:banner,encoding:.ascii)?.hasPrefix("RFB 003.") == true else{throw failure(L("Unsupported desktop protocol."))}
             try write(Data("RFB 003.008\n".utf8))
-            let count=Int(try read(1)[0]);guard count>0 else{throw failure("The desktop refused this connection.")}
-            let types=try read(count);guard types.contains(1) else{throw failure("The private desktop requires unexpected authentication.")}
-            try write(Data([1]));let security=try read(4);guard u32(security,0) == 0 else{throw failure("The desktop refused this connection.")}
+            let count=Int(try read(1)[0]);guard count>0 else{throw failure(L("The desktop refused this connection."))}
+            let types=try read(count);guard types.contains(1) else{throw failure(L("The private desktop requires unexpected authentication."))}
+            try write(Data([1]));let security=try read(4);guard u32(security,0) == 0 else{throw failure(L("The desktop refused this connection."))}
             try write(Data([1]));let info=try read(24)
             framebufferWidth=u16(info,0);framebufferHeight=u16(info,2)
-            let nameLength=Int(u32(info,20));guard nameLength<=4096 else{throw failure("Invalid desktop name.")};_=try read(nameLength)
+            let nameLength=Int(u32(info,20));guard nameLength<=4096 else{throw failure(L("Invalid desktop name."))};_=try read(nameLength)
             try setScreen(DesktopScreen(id:0,x:0,y:0,width:framebufferWidth,height:framebufferHeight))
             try write(Data([0,0,0,0,32,24,0,1,0,255,0,255,0,255,16,8,0,0,0,0]))
             var encodings:[UInt8]=[2,0,0,3]
@@ -211,8 +211,8 @@ final class DesktopConnection:@unchecked Sendable {
                 case 0:try update()
                 case 2:break
                 case 3:
-                    let header=try read(7);let size=Int(u32(header,3));guard size<=1_048_576 else{throw failure("Oversized desktop clipboard.")};_=try read(size)
-                default:throw failure("Unsupported desktop update (\(type)).")
+                    let header=try read(7);let size=Int(u32(header,3));guard size<=1_048_576 else{throw failure(L("Oversized desktop clipboard."))};_=try read(size)
+                default:throw failure(L("Unsupported desktop update (%ld).",Int(type)))
                 }
             }
         }catch {
@@ -222,7 +222,7 @@ final class DesktopConnection:@unchecked Sendable {
     }
     private func update()throws {
         let header=try read(3),count=u16(header,1)
-        guard count<=4096 else{throw failure("Too many desktop rectangles.")}
+        guard count<=4096 else{throw failure(L("Too many desktop rectangles."))}
         var changed=false
         for _ in 0..<count {
             let rect=try read(12);let x=u16(rect,0),y=u16(rect,2),width=u16(rect,4),height=u16(rect,6)
@@ -232,18 +232,18 @@ final class DesktopConnection:@unchecked Sendable {
                 try setScreen(DesktopScreen(id:0,x:0,y:0,width:width,height:height));continue
             }
             if encoding == -308 {
-                let layout=try read(4);let number=Int(layout[0]);guard number>0,number<=16 else{throw failure("Invalid desktop layout.")}
+                let layout=try read(4);let number=Int(layout[0]);guard number>0,number<=16 else{throw failure(L("Invalid desktop layout."))}
                 var screens:[DesktopScreen]=[]
                 for _ in 0..<number {let info=try read(16);screens.append(DesktopScreen(id:u32(info,0),x:u16(info,4),y:u16(info,6),width:u16(info,8),height:u16(info,10)))}
                 // QEMU returns 4 when the request is forwarded to virtio-gpu.
                 // The guest mode must still be verified independently.
-                if x == 1 && y != 0 && y != 4 {throw failure("Windows did not accept the requested display layout (\(y)).")}
+                if x == 1 && y != 0 && y != 4 {throw failure(L("Windows did not accept the requested display layout (%ld).",Int(y)))}
                 if y == 0,let primary=screens.first(where:{$0.id == 0}) ?? screens.first {
                     framebufferWidth=width;framebufferHeight=height;try setScreen(primary)
                 }
                 continue
             }
-            guard encoding == 0,width>0,height>0,width<=8_388_608/height else{throw failure("Unsupported desktop encoding.")}
+            guard encoding == 0,width>0,height>0,width<=8_388_608/height else{throw failure(L("Unsupported desktop encoding."))}
             let bytes=try read(width*height*4)
             state.lock();let target=screen;state.unlock()
             let left=max(x,target.x),top=max(y,target.y),right=min(x+width,target.x+target.width),bottom=min(y+height,target.y+target.height)

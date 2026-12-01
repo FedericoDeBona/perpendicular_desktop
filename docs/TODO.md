@@ -360,6 +360,8 @@ Questo è l'elenco operativo delle attività. [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 
 **Stato: FATTO per Desktop-only.** Implementazione, build, distribuzione e verifica nell'app principale completate. Una sola uscita e launcher, apertura/riapertura, input, appunti, fullscreen, ritorno alla finestra e accesso diretto alle cartelle verificati. Clone non eseguito. GFX-004 resta aperto per l'episodio nero riprodotto e recuperato con arresto normale. Prossimo passo per l’avvio lento in TODO-009, mentre l’avviso cartelle resta FS-004. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
 
+**1 dicembre — finestra unica e localizzazione: IN CORSO.** Implementati la stessa finestra per avvio e desktop, i controlli in alto a destra nella barra del titolo e i cataloghi italiano/inglese. Prossimo passo: build firmata e prova nell'app principale della transizione con una sola finestra, dei controlli e delle due lingue. Clone non eseguito.
+
 ## Regole di aggiornamento e stati
 
 Leggere questa lista a ogni ripresa dopo registro e piano. Aggiornarla quando cambia requisito, priorità, implementazione, verifica, distribuzione o blocco; nello stesso passaggio aggiornare il problema collegato e aggiungere le evidenze al diario. Non eliminare le voci concluse, non confondere una ricerca con una prova reale e non segnare come distribuito ciò che funziona soltanto in un clone.

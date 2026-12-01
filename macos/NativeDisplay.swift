@@ -95,9 +95,9 @@ final class NativeDisplayReader:@unchecked Sendable {
         let result=endpoint.socketPath.withCString{
             ndt_client_start(&connection,$0,endpoint.expectedUID,endpoint.serverPID,endpoint.sessionHi,endpoint.sessionLo,endpoint.epoch)
         }
-        guard result == NDT_OK || result == NDT_AGAIN else{close("Cannot connect to the Windows graphics display (\(result)).");return}
+        guard result == NDT_OK || result == NDT_AGAIN else{close(L("Cannot connect to the Windows graphics display (%ld).",Int(result)));return}
         socketRead=readSource(ndt_socket_fd(&connection)){[weak self] in self?.step()}
-        guard socketRead != nil else{close("Cannot observe the graphics display.");return}
+        guard socketRead != nil else{close(L("Cannot observe the graphics display."));return}
         step()
     }
     // Watch duplicated descriptors, closing each only in its cancellation
@@ -116,7 +116,7 @@ final class NativeDisplayReader:@unchecked Sendable {
         let wantsWrite=ndt_poll_events(&connection)&Int16(POLLOUT) != 0
         if wantsWrite,socketWrite == nil {
             let fd=fcntl(ndt_socket_fd(&connection),F_DUPFD_CLOEXEC,0)
-            guard fd>=0 else{close("Cannot observe graphics acknowledgements.");return}
+            guard fd>=0 else{close(L("Cannot observe graphics acknowledgements."));return}
             let source=DispatchSource.makeWriteSource(fileDescriptor:fd,queue:queue)
             source.setEventHandler{[weak self] in self?.step()}
             source.setCancelHandler{Darwin.close(fd)}
@@ -140,21 +140,21 @@ final class NativeDisplayReader:@unchecked Sendable {
         PipelineTrace.record("desktop-reader-wake","desktop:\(endpoint.epoch)")
         var descriptor=pollfd(fd:ndt_socket_fd(&connection),events:ndt_poll_events(&connection),revents:0)
         let available=Darwin.poll(&descriptor,1,0)
-        if available<0 && errno != EINTR {close("The graphics display disconnected.");return}
+        if available<0 && errno != EINTR {close(L("The graphics display disconnected."));return}
         if available>0 {
             let result=ndt_pump(&connection)
-            guard result == NDT_OK || result == NDT_AGAIN else{close("The graphics display ended (\(result)).");return}
+            guard result == NDT_OK || result == NDT_AGAIN else{close(L("The graphics display ended (%ld).",Int(result)));return}
         }
         if ndt_status(&connection) != NDT_OK && ProcessInfo.processInfo.systemUptime>deadline {
-            close("The graphics display did not respond.");return
+            close(L("The graphics display did not respond."));return
         }
         for _ in 0..<2 where frames.count<2 {
             var frame=ndt_frame();let result=ndt_take_frame(&connection,&frame)
             if result == NDT_AGAIN {break}
-            guard result == NDT_OK else{close("Invalid graphics frame (\(result)).");return}
+            guard result == NDT_OK else{close(L("Invalid graphics frame (%ld).",Int(result)));return}
             let number=frame.metadata.id.frame
             PipelineTrace.record("desktop-take","desktop:\(endpoint.epoch):\(number)",["width":frame.metadata.width,"height":frame.metadata.height])
-            guard frames[number] == nil else{ndt_frame_close(&frame);close("Repeated graphics frame.");return}
+            guard frames[number] == nil else{ndt_frame_close(&frame);close(L("Repeated graphics frame."));return}
             frames[number]=Entry(frame)
         }
         for number in frames.keys.sorted() {
@@ -165,14 +165,14 @@ final class NativeDisplayReader:@unchecked Sendable {
             if ready == NDT_AGAIN {
                 if entry.readySource == nil {
                     entry.readySource=readSource(entry.frame.ready_fd){[weak self] in self?.step()}
-                    guard entry.readySource != nil else{close("Cannot observe graphics readiness.");return}
+                    guard entry.readySource != nil else{close(L("Cannot observe graphics readiness."));return}
                 }
-                if ProcessInfo.processInfo.systemUptime>entry.deadline {close("Windows did not finish a graphics frame.")}
+                if ProcessInfo.processInfo.systemUptime>entry.deadline {close(L("Windows did not finish a graphics frame."))}
                 break
             }
-            guard ready == NDT_OK else{close("Unsupported graphics frame.");return}
+            guard ready == NDT_OK else{close(L("Unsupported graphics frame."));return}
             PipelineTrace.record("desktop-ready","desktop:\(endpoint.epoch):\(number)")
-            guard let frame=importFrame(entry.frame,number:number) else{close("Unsupported graphics frame.");return}
+            guard let frame=importFrame(entry.frame,number:number) else{close(L("Unsupported graphics frame."));return}
             entry.readySource?.cancel();entry.readySource=nil
             PipelineTrace.record("desktop-imported",frame.traceID)
             entry.delivered=true
@@ -209,7 +209,7 @@ final class NativeDisplayReader:@unchecked Sendable {
         if active {
             let result=ndt_queue_ack(&connection,&entry.frame.metadata.id)
             if result == NDT_AGAIN {return}
-            if result != NDT_OK {close("Cannot retire a graphics frame.")}
+            if result != NDT_OK {close(L("Cannot retire a graphics frame."))}
             PipelineTrace.record("desktop-ack-queued","desktop:\(endpoint.epoch):\(number)",["result":result])
         }
         ndt_frame_close(&entry.frame);frames.removeValue(forKey:number)

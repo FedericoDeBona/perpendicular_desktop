@@ -19,14 +19,14 @@ enum SambaServer {
     }
     static func ensure(directory:URL,exports:[SharedFolderExport],runtime:URL)async throws->SambaCredentials {
         let fm=FileManager.default,root=directory.appendingPathComponent("Samba")
-        guard root.path.utf8.count<85 else {throw MachineSettings.failure("Il percorso della VM è troppo lungo per il servizio cartelle.")}
+        guard root.path.utf8.count<85 else {throw MachineSettings.failure(L("Il percorso della VM è troppo lungo per il servizio cartelle."))}
         try fm.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let file=root.appendingPathComponent("connection.json")
         let value:SambaCredentials
         if fm.fileExists(atPath:file.path) {value=try credentials(in:directory)}
         else {
             var bytes=[UInt8](repeating:0,count:32)
-            guard SecRandomCopyBytes(kSecRandomDefault,bytes.count,&bytes)==errSecSuccess else {throw MachineSettings.failure("Non riesco a preparare l’accesso alle cartelle.")}
+            guard SecRandomCopyBytes(kSecRandomDefault,bytes.count,&bytes)==errSecSuccess else {throw MachineSettings.failure(L("Non riesco a preparare l’accesso alle cartelle."))}
             value=SambaCredentials(username:NSUserName(),password:bytes.map{String(format:"%02x",$0)}.joined(),port:try freePort())
             try write(try JSONEncoder().encode(value),to:file)
         }
@@ -71,7 +71,7 @@ enum SambaServer {
         for folder in exports {
             try folder.validate(createIfMissing:true)
             try await Task.detached {try folder.requestAccess()}.value
-            guard !folder.hostPath.contains("%"),!folder.hostPath.contains("\r") else {throw MachineSettings.failure("Il percorso della cartella \(folder.kind.title) non è supportato.")}
+            guard !folder.hostPath.contains("%"),!folder.hostPath.contains("\r") else {throw MachineSettings.failure(L("Il percorso della cartella %@ non è supportato.",folder.kind.title))}
             // Windows images need SMB execute access even when a readable Mac
             // file has no POSIX x bit. Scope this to the authenticated exports;
             // keep Mac modes, read access and the private server unchanged.
@@ -88,17 +88,17 @@ enum SambaServer {
         if let text=try? String(contentsOf:pidFile,encoding:.utf8),let pid=Int32(text),kill(pid,0)==0 {
             let inspect=Process();inspect.executableURL=URL(fileURLWithPath:"/bin/ps");inspect.arguments=["-p",String(pid),"-o","command="]
             let pipe=Pipe();inspect.standardOutput=pipe;try inspect.run();let command=String(data:pipe.fileHandleForReading.readDataToEndOfFile(),encoding:.utf8) ?? "";inspect.waitUntilExit()
-            guard command.contains("/Samba/bin/samba-dot-org-smbd"),command.contains(configFile.path) else {throw MachineSettings.failure("Il processo delle cartelle non appartiene a questa VM.")}
+            guard command.contains("/Samba/bin/samba-dot-org-smbd"),command.contains(configFile.path) else {throw MachineSettings.failure(L("Il processo delle cartelle non appartiene a questa VM."))}
             if changed {kill(pid,SIGHUP)}
             let deadline=Date().addingTimeInterval(30)
             while kill(pid,0)==0,Date()<deadline {
                 if reachable(value.port){return value}
                 try await Task.sleep(for:.milliseconds(50))
             }
-            throw MachineSettings.failure("Il servizio cartelle non risponde. Riprova l’avvio.")
+            throw MachineSettings.failure(L("Il servizio cartelle non risponde. Riprova l’avvio."))
         }
         let exe=runtime.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Samba/bin/samba-dot-org-smbd")
-        guard fm.isExecutableFile(atPath:exe.path) else {throw MachineSettings.failure("Il pacchetto dell’app non contiene il servizio cartelle.")}
+        guard fm.isExecutableFile(atPath:exe.path) else {throw MachineSettings.failure(L("Il pacchetto dell’app non contiene il servizio cartelle."))}
         let process=Process();process.executableURL=exe;process.arguments=["-F","--no-process-group","--configfile="+configFile.path]
         let log=root.appendingPathComponent("process.log")
         if !fm.fileExists(atPath:log.path){fm.createFile(atPath:log.path,contents:nil,attributes:[.posixPermissions:0o600])}
@@ -109,7 +109,7 @@ enum SambaServer {
             if reachable(value.port){return value}
             try await Task.sleep(for:.milliseconds(50))
         }
-        throw MachineSettings.failure("Non riesco ad avviare la condivisione delle cartelle. Consulta il registro del servizio.")
+        throw MachineSettings.failure(L("Non riesco ad avviare la condivisione delle cartelle. Consulta il registro del servizio."))
     }
     private static func write(_ data:Data,to url:URL)throws {
         try data.write(to:url,options:.atomic);try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
@@ -123,9 +123,9 @@ enum SambaServer {
         return withUnsafePointer(to:&addr){$0.withMemoryRebound(to:sockaddr.self,capacity:1){connect(fd,$0,socklen_t(MemoryLayout<sockaddr_in>.size))==0}}
     }
     private static func freePort()throws->UInt16 {
-        let fd=socket(AF_INET,SOCK_STREAM,0);guard fd>=0 else{throw MachineSettings.failure("Non riesco a preparare la rete delle cartelle.")};defer{close(fd)}
+        let fd=socket(AF_INET,SOCK_STREAM,0);guard fd>=0 else{throw MachineSettings.failure(L("Non riesco a preparare la rete delle cartelle."))};defer{close(fd)}
         var addr=address(0),count=socklen_t(MemoryLayout<sockaddr_in>.size)
         let result=withUnsafeMutablePointer(to:&addr){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){bind(fd,$0,count)==0 && getsockname(fd,$0,&count)==0}}
-        guard result else{throw MachineSettings.failure("Non riesco a preparare la rete delle cartelle.")};return UInt16(bigEndian:addr.sin_port)
+        guard result else{throw MachineSettings.failure(L("Non riesco a preparare la rete delle cartelle."))};return UInt16(bigEndian:addr.sin_port)
     }
 }

@@ -13,7 +13,7 @@ enum RuntimeStore {
         let destination=store.appendingPathComponent(identity,isDirectory:true)
         if FileManager.default.fileExists(atPath:destination.path) {
             guard try digest(contents:destination.appendingPathComponent("Contents"),paths:paths) == identity else {
-                throw failure("The saved Windows runtime has changed. Restore its files before starting Windows.")
+                throw failure(L("The saved Windows runtime has changed. Restore its files before starting Windows."))
             }
             return destination.appendingPathComponent("Contents/Resources/QEMU/bin")
         }
@@ -26,7 +26,7 @@ enum RuntimeStore {
             try FileManager.default.copyItem(at:contents.appendingPathComponent(path),to:target)
         }
         guard try digest(contents:staging.appendingPathComponent("Contents"),paths:paths) == identity else {
-            throw failure("The Windows runtime changed while it was being prepared. Try starting the app again.")
+            throw failure(L("The Windows runtime changed while it was being prepared. Try starting the app again."))
         }
         try FileManager.default.moveItem(at:staging,to:destination)
         return destination.appendingPathComponent("Contents/Resources/QEMU/bin")
@@ -38,7 +38,7 @@ enum RuntimeStore {
             let root=contents.appendingPathComponent(path)
             var enumerationError:Error?
             guard let items=FileManager.default.enumerator(at:root,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey],options:[],errorHandler:{_,error in enumerationError=error;return false}) else {
-                throw failure("The application does not contain the Windows runtime: "+path)
+                throw failure(L("The application does not contain the Windows runtime: %@",path))
             }
             var files=[URL]()
             while let item=items.nextObject() as? URL {files.append(item)}
@@ -51,7 +51,7 @@ enum RuntimeStore {
                 if values.isSymbolicLink == true {
                     let target=try FileManager.default.destinationOfSymbolicLink(atPath:file.path)
                     guard !target.hasPrefix("/"),file.resolvingSymlinksInPath().path.hasPrefix(contents.path+"/") else {
-                        throw failure("The Windows runtime contains an external link: "+relative)
+                        throw failure(L("The Windows runtime contains an external link: %@",relative))
                     }
                     hash.update(data:Data(("link\0"+relative+"\0"+target+"\0").utf8))
                 }else if values.isRegularFile == true {
@@ -59,7 +59,7 @@ enum RuntimeStore {
                     hash.update(data:Data(SHA256.hash(data:try Data(contentsOf:file,options:.mappedIfSafe))))
                 }
             }
-            guard !files.isEmpty else {throw failure("The Windows runtime is incomplete: "+path)}
+            guard !files.isEmpty else {throw failure(L("The Windows runtime is incomplete: %@",path))}
         }
         return hash.finalize().map{String(format:"%02x",$0)}.joined()
     }

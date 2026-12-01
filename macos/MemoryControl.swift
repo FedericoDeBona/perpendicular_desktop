@@ -41,7 +41,7 @@ final class RuntimeMemoryController {
                     let reply=try result.get()["value"] as? [String:Any] ?? [:]
                     guard let total=reply["totalPhysicalBytes"] as? UInt64,
                           let available=reply["availablePhysicalBytes"] as? UInt64,
-                          total>0,available<=total else{throw Self.failure("Invalid guest RAM measurement.")}
+                          total>0,available<=total else{throw Self.failure(L("Invalid guest RAM measurement."))}
                     continuation.resume(returning:Guest(total:total,available:available))
                 }catch{continuation.resume(throwing:error)}
             }
@@ -54,7 +54,7 @@ final class RuntimeMemoryController {
                   let value=try JSONSerialization.jsonObject(with:data) as? [String:Any],
                   value["version"] as? Int == 1,
                   (property != "perp-reclaim-stats" || value["enabled"] as? Bool == true) else {
-                throw failure("The running VM does not have the qualified RAM support.")
+                throw failure(L("The running VM does not have the qualified RAM support."))
             }
             return value
         }
@@ -72,7 +72,7 @@ final class RuntimeMemoryController {
               let requested=memory["requestedBytes"] as? UInt64,
               let discarded=memory["discardedBytes"] as? UInt64,
               let reusable=balloon["reusableBytes"] as? UInt64,
-              balloon["failures"] as? UInt64 == 0 else{throw failure("RAM release is not verified.")}
+              balloon["failures"] as? UInt64 == 0 else{throw failure(L("RAM release is not verified."))}
         return Snapshot(actual:ram-inflated,plugged:ram-base,requested:requested,reusable:reusable,discarded:discarded)
     }
     private func update()async {
@@ -91,7 +91,7 @@ final class RuntimeMemoryController {
             let base=UInt64(machine.configuration.memoryMiB)*Self.MiB
             let capacity=base+UInt64(config.hotplugMiB)*Self.MiB
             guard observed.plugged<=UInt64(config.hotplugMiB)*Self.MiB,
-                  observed.actual<=base+observed.plugged else{throw Self.failure("Inconsistent RAM device totals.")}
+                  observed.actual<=base+observed.plugged else{throw Self.failure(L("Inconsistent RAM device totals."))}
             let inflated=base+observed.plugged-observed.actual
             let physical=base+observed.plugged
             let totalDifference=physical>guest.total ? physical-guest.total:guest.total-physical

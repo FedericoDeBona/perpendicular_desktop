@@ -13,54 +13,54 @@ struct NetworkSettingsPanel:View {
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             card {
-                Label("VPN Windows sul Mac",systemImage:"network").font(.system(size:14,weight:.medium))
-                Text("Usa dal Mac gli indirizzi raggiungibili dalla VPN di Windows. Windows deve restare acceso e la sua VPN collegata.")
+                Label(L("VPN Windows sul Mac"),systemImage:"network").font(.system(size:14,weight:.medium))
+                Text(L("Usa dal Mac gli indirizzi raggiungibili dalla VPN di Windows. Windows deve restare acceso e la sua VPN collegata."))
                     .font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 Divider()
                 HStack {
                     if network.busy {ProgressView().controlSize(.small)}
                     Text(network.title).font(.system(size:13,weight:.medium)).accessibilityIdentifier("network-status")
                     Spacer()
-                    Button("Verifica"){network.refresh()}.disabled(network.busy || network.installationPending || !network.connected)
+                    Button(L("Verifica")){network.refresh()}.disabled(network.busy || network.installationPending || !network.connected)
                 }
                 if !network.detail.isEmpty {Text(network.detail).font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
                 if network.installed {
-                    Button(network.authorizationRequired ? "Autorizza inoltro":"Riprendi inoltro"){network.activate()}.disabled(network.busy || network.installationPending || !network.connected)
-                    Toggle("Abilita inoltro",isOn:Binding(get:{network.enabled},set:network.setEnabled))
+                    Button(network.authorizationRequired ? L("Autorizza inoltro"):L("Riprendi inoltro")){network.activate()}.disabled(network.busy || network.installationPending || !network.connected)
+                    Toggle(L("Abilita inoltro"),isOn:Binding(get:{network.enabled},set:network.setEnabled))
                         .toggleStyle(.switch).controlSize(.small).disabled(network.busy || !network.connected)
                         .accessibilityIdentifier("network-enabled")
-                    Text("L'autorizzazione resta valida durante riaperture e aggiornamenti dell'app, fino al riavvio del Mac. La connessione VPN in Windows resta sotto il tuo controllo.")
+                    Text(L("L'autorizzazione resta valida durante riaperture e aggiornamenti dell'app, fino al riavvio del Mac. La connessione VPN in Windows resta sotto il tuo controllo."))
                         .font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
-                Button(network.installationPending ? "Completa installazione":network.installed ? "Installa o ripara componenti":"Installa e attiva") {network.install()}
+                Button(network.installationPending ? L("Completa installazione"):network.installed ? L("Installa o ripara componenti"):L("Installa e attiva")) {network.install()}
                     .disabled(network.busy || !network.connected || network.addresses.isEmpty)
                     .accessibilityIdentifier("network-install")
                 if network.installationPending {
-                    Button("Annulla installazione"){network.cancelInstallation()}.disabled(network.busy || !network.connected)
+                    Button(L("Annulla installazione")){network.cancelInstallation()}.disabled(network.busy || !network.connected)
                 }
-                if !network.connected {Text("Accendi Windows per installare o modificare il collegamento.").font(.system(size:12)).foregroundStyle(.secondary)}
+                if !network.connected {Text(L("Accendi Windows per installare o modificare il collegamento.")).font(.system(size:12)).foregroundStyle(.secondary)}
             }
             card {
-                Text("Indirizzi da inoltrare").font(.system(size:13,weight:.medium))
-                Text("Solo gli indirizzi elencati passano attraverso Windows. La connessione Internet del Mac resta quella normale.")
+                Text(L("Indirizzi da inoltrare")).font(.system(size:13,weight:.medium))
+                Text(L("Solo gli indirizzi elencati passano attraverso Windows. La connessione Internet del Mac resta quella normale."))
                     .font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                if network.addresses.isEmpty {Text("Aggiungi il primo indirizzo.").font(.system(size:12)).foregroundStyle(.secondary)}
+                if network.addresses.isEmpty {Text(L("Aggiungi il primo indirizzo.")).font(.system(size:12)).foregroundStyle(.secondary)}
                 ForEach(network.addresses,id:\.self){value in
                     HStack {
                         Text(value).font(.system(size:13,design:.monospaced)).textSelection(.enabled)
                         Spacer()
                         Button{network.remove(value)}label:{Image(systemName:"minus.circle")}
-                            .buttonStyle(.borderless).accessibilityLabel("Rimuovi "+value).disabled(network.busy || network.installationPending)
+                            .buttonStyle(.borderless).accessibilityLabel(L("Rimuovi %@",value)).disabled(network.busy || network.installationPending)
                     }
                 }
                 HStack {
                     TextField("192.168.10.111",text:$address).textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Indirizzo da inoltrare").accessibilityIdentifier("network-address")
+                        .accessibilityLabel(L("Indirizzo da inoltrare")).accessibilityIdentifier("network-address")
                         .onSubmit(add)
-                    Button("Aggiungi",action:add).disabled(network.busy || address.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    Button(L("Aggiungi"),action:add).disabled(network.busy || address.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.disabled(network.busy || network.installationPending)
                 if let inputError {Text(inputError).font(.system(size:12)).foregroundStyle(.orange)}
-                Button(network.installed ? "Applica indirizzi":"Salva indirizzi") {inputError=nil;network.applyAddresses()}
+                Button(network.installed ? L("Applica indirizzi"):L("Salva indirizzi")) {inputError=nil;network.applyAddresses()}
                     .disabled(network.busy || network.installationPending || !network.dirty || network.addresses.isEmpty || (network.installed && !network.connected))
                     .accessibilityIdentifier("network-apply")
             }

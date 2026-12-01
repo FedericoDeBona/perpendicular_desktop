@@ -22,7 +22,7 @@ final class SharedFolderIntegration {
                 if let handle=try? FileHandle(forWritingTo:url){defer{try? handle.close()};_ = try? handle.seekToEnd();try? handle.write(contentsOf:Data(line.utf8))}
             }
             do {
-                update("Preparazione delle cartelle…",false,true)
+                update(L("Preparazione delle cartelle…"),false,true)
                 try await self.installScript(bridge:bridge)
                 let credentials=try SambaServer.credentials(in:directory)
                 let selected=exports.map{$0.kind.rawValue}
@@ -40,22 +40,22 @@ final class SharedFolderIntegration {
                     """#
                     let output=try await self.powershell(poll,bridge:bridge)
                     if let data=output.data(using:.utf8),let result=try? JSONSerialization.jsonObject(with:data) as? [String:Any],result["id"] as? String == requestID {
-                        guard result["ok"] as? Bool == true else {throw Self.failure(result["error"] as? String ?? "Folder configuration failed.")}
+                        guard result["ok"] as? Bool == true else {throw Self.failure(result["error"] as? String ?? L("Folder configuration failed."))}
                         log("Folder selection confirmed: "+selected.joined(separator:","))
                         let count=exports.count
-                        update(count == 0 ? "Windows usa le sue cartelle locali.":count == 1 ? "1 cartella Mac collegata.":"\(count) cartelle Mac collegate.",false,false)
+                        update(count == 0 ? L("Windows usa le sue cartelle locali."):count == 1 ? L("1 cartella Mac collegata."):L("%ld cartelle Mac collegate.",count),false,false)
                         break
                     }
-                    guard Date()<deadline else {throw Self.failure("Folder configuration did not finish in time.")}
+                    guard Date()<deadline else {throw Self.failure(L("Folder configuration did not finish in time."))}
                     try await Task.sleep(for:.seconds(2))
                 }
             }catch is CancellationError {}
-            catch {if !Task.isCancelled {log(error.localizedDescription);update("Non riesco a preparare le cartelle. Verifica che i componenti Windows siano installati e riprova il collegamento.",true,false)}}
+            catch {if !Task.isCancelled {log(error.localizedDescription);update(L("Non riesco a preparare le cartelle. Verifica che i componenti Windows siano installati e riprova il collegamento."),true,false)}}
         }
     }
     private func installScript(bridge:GuestBridge)async throws {
         guard let url=Bundle.main.url(forResource:"configure-shared-folders",withExtension:"ps1",subdirectory:"Guest") else {
-            throw Self.failure("Missing folder integration helper.")
+            throw Self.failure(L("Missing folder integration helper."))
         }
         let data=try Data(contentsOf:url)
         let sha=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
@@ -63,7 +63,7 @@ final class SharedFolderIntegration {
         $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$path='\(scriptPath)';if([IO.File]::Exists($path)){$sha=[Security.Cryptography.SHA256]::Create();$value=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-','').ToLowerInvariant();$sha.Dispose();if($value -eq '\(sha)'){[Console]::WriteLine('MATCH')}}
         """
         if try await powershell(probe,bridge:bridge).contains("MATCH") {return}
-        throw Self.failure("Aggiorna i componenti Windows per collegare le cartelle.")
+        throw Self.failure(L("Aggiorna i componenti Windows per collegare le cartelle."))
     }
     private func powershell(_ source:String,bridge:GuestBridge)async throws->String {
         let encoded=source.data(using:.utf16LittleEndian)!.base64EncodedString()
@@ -77,7 +77,7 @@ final class SharedFolderIntegration {
                     let value=try result.get()["value"] as? [String:Any] ?? [:]
                     guard value["exitCode"] as? Int == 0,value["timedOut"] as? Bool != true else {
                         let detail=value["stderr"] as? String ?? ""
-                        throw Self.failure(value["timedOut"] as? Bool == true ? "Windows non ha completato il comando cartelle entro \(seconds) secondi.":detail.isEmpty ? "Comando cartelle terminato con codice \(value["exitCode"] ?? "sconosciuto").":detail)
+                        throw Self.failure(value["timedOut"] as? Bool == true ? L("Windows non ha completato il comando cartelle entro %ld secondi.",seconds):detail.isEmpty ? L("Comando cartelle terminato con codice %ld.",value["exitCode"] as? Int ?? -1):detail)
                     }
                     continuation.resume(returning:value["stdout"] as? String ?? "")
                 }catch {continuation.resume(throwing:error)}
