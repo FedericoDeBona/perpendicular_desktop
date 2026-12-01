@@ -1,21 +1,15 @@
+mod base64;
 mod app_process;
-mod capture;
-mod catalogue;
 mod clipboard;
-mod cloak;
 mod cursor;
 mod display;
 mod display_topology;
 mod drivers;
 mod execute;
 mod gpu_log;
-mod icons;
-mod menu_capture;
 mod identity;
 mod service;
-mod window_control;
 mod wire;
-mod gpu;
 mod worker;
 mod memory;
 

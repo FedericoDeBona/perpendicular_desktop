@@ -354,6 +354,12 @@ Questo è l'elenco operativo delle attività. [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 
 **Interventi precedenti: RAM semplificata nella0.2.3 (TODO-019, qualifica UI parziale) e accesso automatico ripristinato/verificato (TODO-021).** Avvio utente a1 GB e successivo avvio protetto con login automatico osservati; Windows vede circa4 GB dopo hotplug. Nessun nuovo benchmark di reclaim. TODO-020 resta completato, gli altri stati invariati.
 
+## TODO-028 — Solo desktop Windows
+
+**1 dicembre — requisito utente ATTIVO.** Perpendicular deve aprire esclusivamente il desktop Windows. Il launcher diventa il controllo di accesso, alimentazione e impostazioni della VM. Ritirare catalogo, finestre individuali, trasferimenti, uscite dedicate e componenti associati di macOS, Windows e build. Gli ID TODO-002/022/023 e i relativi esiti restano nel diario come storia. Conservare il disco della VM, le impostazioni, la condivisione delle cartelle, il relay VPN, la grafica del desktop e la possibilità di recupero.
+
+**Stato:** implementazione e build completate, distribuzione main in corso, clone non eseguito. Il launcher e il comando di avvio sono stati osservati nella main. Prossimo passo: servizio nuovo, una sola uscita, immagine/input, ridimensionamento e riapertura con la stessa sessione Windows. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
+
 ## Regole di aggiornamento e stati
 
 Leggere questa lista a ogni ripresa dopo registro e piano. Aggiornarla quando cambia requisito, priorità, implementazione, verifica, distribuzione o blocco; nello stesso passaggio aggiornare il problema collegato e aggiungere le evidenze al diario. Non eliminare le voci concluse, non confondere una ricerca con una prova reale e non segnare come distribuito ciò che funziona soltanto in un clone.
@@ -375,24 +381,24 @@ Priorità 1–4 corrispondenti alla richiesta iniziale dell'utente; TODO-017/018
 
 | ID | Attività | Stato corrente | Riferimenti / dipendenze |
 | --- | --- | --- | --- |
-| TODO-001 | Schermi Windows N+1 | IN CORSO:0.2.18 main, tre Mac/quattro uscite sane e raster app compensati | WIN-003; primo esterno verificato, scale diverse e nuovi monitor da qualificare. |
-| TODO-002 | Geometria, input e finestre Mac/Windows 1:1 | IN CORSO:0.2.18 main, gap taskbar eliminato e massimizza/Dock/drag/resize verificati localmente | WIN-001/002/003/004; scale diverse, Dock laterale reale e affidabilità generale aperti. |
-| TODO-022 | Trasferimento app tra Seamless e Desktop | IN CORSO:0.2.16 main Task Manager e nuove finestre Explorer; altre single-instance/input elevato Mac aperti | Singleton: stessa istanza nella modalità richiesta; altre app: nuova istanza nella modalità richiesta, precedente conservata. |
-| TODO-023 | Nomi Seamless / Desktop e Seamless Apps / Desktop Mode | FATTO nella0.2.11 per UI/comandi osservati | Nomi approvati dall’utente, sostituiscono Full Experience. |
+| TODO-001 | Desktop: risoluzione e scala | Verifiche Desktop conservate, N+1 RITIRATO | TODO-028, GFX-006. |
+| TODO-002 | Geometria, input e finestre Mac/Windows 1:1 | RITIRATO | TODO-028; esiti storici conservati. |
+| TODO-022 | Trasferimento app tra Seamless e Desktop | RITIRATO | TODO-028; esiti storici conservati. |
+| TODO-023 | Nomi Seamless / Desktop e Seamless Apps / Desktop Mode | FATTO nella 0.2.11; nomenclatura ritirata con TODO-028 | Esiti storici conservati. |
 | TODO-003 | Stessi file utente su Mac e Windows, senza copie | IN CORSO generale; incremento sei cartelle/selezione FATTO nella main0.2.23, clone non eseguito | API sei radici e UI off→boot→locale→on→boot PASS; concorrenza/notifiche/iCloud non qualificati. |
-| TODO-019 | Nuovo launcher: stato Windows chiaro, preferiti, gestione separata | IN CORSO per qualifica generale; UI0.2.20 e selezione cartelle0.2.23 FATTE localmente | Launcher senza sidebar/Schermi, preferiti e temi persistenti; sei interruttori e salvataggio/boot verificati. |
+| TODO-019 | Launcher e impostazioni VM | Impostazioni conservate; launcher aggiornato da TODO-028 | Catalogo e preferiti ritirati. |
 | TODO-021 | Ripristinare l’accesso automatico Windows senza scadenza | FATTO sulla main protetta | SYS-004; password esistente in LSA e nuovo boot con login automatico osservato. |
 | TODO-020 | Integrare l'icona Perpendicular «Carbone e cobalto» | FATTO nella0.2.2 | Icona nativa/fallback inclusi, due gruppi verificati nel bundle e marchio/versione osservati nel Finder. |
 | TODO-017 | Scorciatoie e comandi Mac nelle app Windows e in Perpendicular | IN CORSO: Desktop T/W e testo main verificati0.2.26; Quit aperto | Cmd+C/V/X/T/Q e altri comandi comuni; destinazione secondo focus/contesto. |
 | TODO-018 | Copia/incolla di testo e file Mac ↔ Windows | IN CORSO: testo desktop bidirezionale main PASS0.2.26, file mancanti | Entrambe le direzioni, desktop e singole app; collegamento con TODO-003. |
-| TODO-004 | Tutti i tempi della pipeline grafica, desktop e singola app | IN CORSO: build unica0.2.62 installata, qualifica finale main in attesa | Shared/fallback pixel e percorsoEdge PASS; overlap3,89%drop contro8,54%v14 con endpoint approssimati. Prossimo riferimento fresco, conferma e residuoVT/Map/presentazione; qualifica main aperta. |
+| TODO-004 | Tempi della pipeline grafica del desktop | IN CORSO: build unica0.2.62 installata, qualifica finale main in attesa | Shared/fallback pixel e percorsoEdge PASS; overlap3,89%drop contro8,54%v14 con endpoint approssimati. Prossimo riferimento fresco, conferma e residuoVT/Map/presentazione; qualifica main aperta. |
 | TODO-005 | Misurare e migliorare disco/I/O quando utile | IN CORSO: nuovo obiettivo prestazioni generali | Dopo baseline RAM, attribuire latenza/I/O/paging con un caso reale; conservare integrità, flush e cache finché non giustificati da misure. |
 | TODO-006 | Misurare CPU e costo della VM sempre accesa | Incremento idle .84 FATTO in QA/main; generale IN CORSO | QA stesso boot/RAM ~43,72%meno CPUQEMU; ripristino originale prima dell'uso e misura main13,21% di un core. Costo attivo/energia restano distinti. |
 | TODO-007 | Misurare GPU e costo della traduzione grafica | IN CORSO: ottimizzazione generale, Creality accettato | Preservare batch/cache: M1.78/OpenGL.34/video.1.3 allineati e verificati; Seamless/lag e carico reale restano aperti. |
 | TODO-016 | Correggere la sincronizzazione GPU Wait/Signal | BLOCCATO per una soluzione protetta qualificata; difetto aperto | GFX-007; segnalazione upstream nell'issue8, distinta dagli esperimenti ritirati. |
 | TODO-008 | Catture complete, aggiornate e risorse grafiche rilasciate | IN PAUSA su richiesta: candidata QA/main favorevole, consegna pendente | Patch texture con upload iniziale separato: QA e main/v17 mostrano Settings/Explorer completi, resize e riapertura PASS; video/OpenGL preservati. Canonica .84 invariata, candidata privata attiva; .85/video.1.5/gate predisposti ma non confezionati o distribuiti. Prossimo passo fullscreen/Seamless main e persistenza scala/boot, poi pacchetto compatibile e verifica canonica. Criterio: contenuti completi senza hover riparatore nell’app principale e uso normale preservato. [Evidenze](VERIFICATION.md#dipendenze-della-texture-immutabile-caricata-dopo-la-creazione). |
 | TODO-009 | Arresto/riavvio, aggiornamento e recupero | IN CORSO: riconnessione frontend corretta; affidabilità generale aperta | SYS-001/005; aggiornamento del servizio attraverso sé stesso interrotto. |
-| TODO-011 | Qualificare launcher e riconnessione delle singole app sulla main | IN CORSO: nuova priorità Settings/modalità miste29ottobre; incremento0.2.48 verificato | APP-002, WIN-001/002. |
+| TODO-011 | Launcher e riconnessione delle singole app | RITIRATO | TODO-028; esiti storici conservati. |
 | TODO-012 | RAM dinamica protetta | Incrementi .64/.83 FATTI nel perimetro; generale IN CORSO | Restore8192MiB preservato/verificato nella .84, driver/runtime conformi; unplugfisico ancora parziale. Nessun nuovo minimo stabile o RAMunica dedotto dal footprint. |
 | TODO-013 | Base unica main/default e pulizia autorizzata | FATTO; seguito16novembre: Rollback eliminato su richiesta | Main viva preservata; checkpoint5/10novembre non più disponibili. [Evidenze](VERIFICATION.md#16-novembre--rollback-eliminato-su-richiesta). |
 | TODO-014 | Creality/OpenGL | Obiettivo fluidità accettato dall’utente nel caso QA provato | Risultato da preservare. Allineamento M1.34 build/main confermato5novembre; prova manuale Creality non ripetuta, compatibilità generale APP-001 distinta. |

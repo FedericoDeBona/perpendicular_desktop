@@ -743,6 +743,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### APP-002 — Esplora file assente e finestre riusate non riconosciute
 
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
+
 **Seguito capacità0.2.52 — implementazione/distribuzione e verifica main circoscritta FATTE:** rimosso il blocco causato da vecchi record senza finestra/avvio. Campione reale8→4 sessioni durante un nuovo lancio,5 record ritirati e11/11 processi precedenti ancora vivi; nessun processo/documento terminato. Guest99e9bf8a… Running/hash atteso, cinque helper e protezioni originali verificati; frontend0.2.51 invariato riutilizzato nel bundle0.2.52 rifirmato. Copertura44/49 invocate, cinque bloccate dalla visualizzazione Desktop nera; clone NON ESEGUITO. [Esiti e limiti](VERIFICATION.md#copertura-nominativa-in-corso--catalogo49voci).
 
 **Incremento0.2.53 — implementazione/distribuzione e verifica main circoscritta FATTE:** guest watch120s mantiene la sola richiesta esplicita/autenticata oltre30s, rotellina Mac ancora32s. Creality reale supera32s e arriva al main Mac pronto con input/dialogo e chiusura; Settings nuova apertura/input/chiusura confermati dopo reboot. Guestc933e42b… e frontend5a9e3705… canonica/build esatti, protezioni originali, task0/CD vuoto. Clone NON ESEGUITO; affidabilità generale ed elevazione/handoff ancora IN CORSO. Copertura49/49 invocata con esiti nominativi, non49PASS. [Evidenze e limiti](VERIFICATION.md#copertura-nominativa-in-corso--catalogo49voci).
@@ -765,6 +767,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 - **Evidenze:** [prova launcher](VERIFICATION.md#25-ottobre--launcher-windows-cache-persistente-e-limite-n1).
 
 ### APP-003 — Preferiti del launcher senza sezione visibile
+
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
 
 - **Stato:** CHIUSO nel perimetro della main locale0.2.20; criterio sotto verificato con app ordinaria, non col prototipo.
 - **Difetto e prova precedente conservati:** Launcher.swift mostrava recenti e catalogo; togglePin/store esistevano ma mancavano sezione e riconoscimento dei pinned. L’assenza della sezione non provava da sola un difetto di persistenza.
@@ -919,6 +923,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### WIN-001 — Spostamenti casuali nel drag delle finestre individuali
 
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
+
 - **Correzione locale verificata0.2.12:** il figlio titolo di Explorer restituisce HTCAPTION mentre la root restituisce HTCLIENT; ora hit_test consulta il vero figlio invece di forzare HTCLIENT. Pacchetto distribuito nella main e utente conferma regolari sia drag dalla barra vuota sia dalla scheda Home. Notepad già confermata per input/drag/resize. Questo soddisfa il caso Explorer riprodotto, non una qualifica di tutte le app/scale (WIN-003). Glitch/lentezza Explorer restano rinviati dall’utente. [Evidenze e fallimenti](VERIFICATION.md#26-ottobre--drag-explorer-e-focus-dal-desktop-seguito0211).
 
 - **Riscontro manuale0.2.11:** Notepad corretta nell’uso riferito, drag/resize compresi; Explorer continua a muoversi in modo casuale durante il drag. Priorità immediata a Explorer; glitch/lentezza rimandati dall’utente. Ipotesi da misurare: hit-test di un figlio classificato HTCLIENT delega il movimento a Windows mentre il Mac segue la geometria. Criterio del prossimo incremento: un drag reale coerente e input successivo, senza regressione Notepad. [Diario](VERIFICATION.md#26-ottobre--drag-explorer-e-focus-dal-desktop-seguito0211).
@@ -932,6 +938,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 - **Evidenze:** [diario delle verifiche](VERIFICATION.md), correzione del drag del 24 ottobre.
 
 ### WIN-002 — Resize individuale in attesa del frame
+
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
 
 - **29 ottobre0.2.48:** conferma utente della correzione del primo drag senza maschera, anche dopo riapertura di Notepad; trace dei quattro gesti manuali conserva1436×1259 con0transizioni aggiuntive. Apertura iniziale più breve col repaint mirato e reconnect con primo frame verificati separatamente. [Diario](VERIFICATION.md#29-ottobre--apertura-seamless-senza-riavvio-della-cattura0248).
 
@@ -963,6 +971,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 - **Evidenze:** [frame valido al resize](VERIFICATION.md#24-ottobre--gate-pronto-prima-delluso-e-frame-valido-al-resize).
 
 ### WIN-004 — Finestra Mac visibile ma app Windows non attiva
+
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
 
 - **1 novembre M1 allineato0.2.59, esito misto:** Task Manager PID5812 su app-display con posizione effettiva, initialPlacementReady/keyWindow/contentFocused veri, nessun fallback necessario; Cmd+Q chiude processo/finestra. Alt+F/testo senza filtro osservato, UI parziale e UIA controls vuoti: input elevato ancora APERTO, nessun PASS dalla sola assenza di errori. Prossimo passo consegna mediante dispositivo VM e riscontro reale, senza elevare worker. [Evidenze](VERIFICATION.md#1-novembre--aggiornamento0259-sul-m1-e-prova-task-manager).
 
@@ -1027,6 +1037,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### WIN-005 — App cloaked ancora nella barra delle applicazioni Windows
 
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
+
 - **0.2.9 locale:** il recupero limitato a3tentativi non basta: helper Notepad scade ripetutamente durante i dialoghi. Percorso sulle uscite app confermate sostituito da API taskbar del worker, senza heartbeat UI, per le finestre interamente contenute; popup ereditano isolamento dal contenimento. Desktop primario/taskbar verificati senza Notepad e Command Prompt, testo dopo ritorno dal desktop riuscito. È app-display-api/guestIsolated=true, guestCloaked=false. Crash del worker, riavvio Shell, Alt+Tab e compatibilità generale restano aperti. [Diario](VERIFICATION.md#26-ottobre--seguito-stabilità-console-posizionamento-e-focus).
 
 - **0.2.8 locale, meccanismo distinto:** sulle DOD app confermate la finestra interamente contenuta usa input Windows normale ed esclusione taskbar, guestIsolated=true/app-display ma guestCloaked=false. Non chiamare questo stato DWM-cloaking. Apri Windows ora conserva il raster e le mappe N+1; desktop primario e taskbar osservati senza Notepad/Task Manager mentre le due app sono visibili sul Mac. Alt+Tab/Task View, pinning e altre classi di app restano non qualificati. Fuori dall’uscita app confermata torna DWM-cloak. [Diario](VERIFICATION.md#26-ottobre--riapertura-stabilizzazione-input-resize-e-schermi-fisici).
@@ -1040,6 +1052,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 - **Evidenze:** [verifica e limiti](VERIFICATION.md#26-ottobre--cloaking-del-pulsante-nella-taskbar-windows).
 
 ### WIN-003 — Monitor N+1 e drag fra scale diverse
+
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
 
 - **29 ottobre,0.2.54:** la principale Disk Cleanup ora è associata al Mac ma mostra contenuti/parte inferiore tagliati, frame553×685; DWM nativo e WGC concordi, owner0. Non attribuito a owner nascosto o cattura ridimensionata e nessun fix geometrico inventato. Input Down senza variazione osservabile, clic CUA noWindowsAvailable non prova guasto input. Cmd+Q chiude, nessuna pulizia. Caratterizzazione/qualifica di layout iniziale ancora necessaria; Character Map950×824 completa nel controllo. [Evidenze](VERIFICATION.md#copertura-nominativa-in-corso--catalogo49voci).
 
@@ -1158,6 +1172,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 
 ## APP-004 — Launcher Mac salta rispetto al puntatore tra schermi
+
+**1 dicembre — perimetro ritirato con TODO-028.** Conservata la cronologia sotto. I difetti del desktop restano nelle loro voci.
 
 **Esito finale incremento0.2.37–0.2.39 — CORRETTO nel caso main richiesto:** utente conferma su0.2.37 «Sì, in entrambi i casi» per stesso schermo e centrale→destra, con fascia integrata originale. Movimento nativo escluso e campione evento congelato; algoritmo/area conservati0.2.39 (aggiunta guard ai soli eventi mouse). Nessuna nuova promessa per tutti i layout; clone non eseguito. UI/hover e catalogo automatico0.2.39 verificati separatamente. Le regressioni0.2.36 e le prove automatiche prive di movimento restano nello storico. [Evidenze](VERIFICATION.md#29-ottobre--drag-esclusivo-e-barra-di-stato-condizionale).
 

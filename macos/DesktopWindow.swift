@@ -33,7 +33,6 @@ private final class DesktopSurface:NSView {
     ]
     let renderer:WindowRenderer
     var onResize:(()->Void)?
-    var onUserInput:(()->Void)?
     var connection:DesktopConnection? {didSet{if oldValue !== connection {scrollRemainder=0}}}
     var bridge:GuestBridge?
     var inputAvailable=true
@@ -91,6 +90,22 @@ private final class DesktopSurface:NSView {
             desktopCursor.set()
         }
     }
+    private static func diagonalCursor(rising:Bool)->NSCursor{
+        if #available(macOS 15,*) {
+            return .frameResize(position:rising ? .topRight:.topLeft,directions:.all)
+        }
+        let image=NSImage(size:NSSize(width:24,height:24),flipped:false){_ in
+            let path=NSBezierPath()
+            let low=NSPoint(x:5,y:rising ? 5:19),high=NSPoint(x:19,y:rising ? 19:5)
+            path.move(to:low);path.line(to:high)
+            path.move(to:NSPoint(x:5,y:12));path.line(to:low);path.line(to:NSPoint(x:12,y:low.y))
+            path.move(to:NSPoint(x:19,y:12));path.line(to:high);path.line(to:NSPoint(x:12,y:high.y))
+            path.lineCapStyle = .round;path.lineJoinStyle = .round
+            NSColor.white.setStroke();path.lineWidth=4;path.stroke()
+            NSColor.black.setStroke();path.lineWidth=2;path.stroke();return true
+        }
+        return NSCursor(image:image,hotSpot:NSPoint(x:12,y:12))
+    }
     private func cursorShape(_ value:[String:Any]?)->NSCursor {
         switch value?["name"] as? String {
         case nil,"hidden":return Self.concealedCursor
@@ -101,8 +116,8 @@ private final class DesktopSurface:NSView {
         case "move":return .openHand
         case "resizeHorizontal":return .resizeLeftRight
         case "resizeVertical":return .resizeUpDown
-        case "resizeNWSE":return ResizeEdges([.top,.left]).cursor
-        case "resizeNESW":return ResizeEdges([.top,.right]).cursor
+        case "resizeNWSE":return Self.diagonalCursor(rising:false)
+        case "resizeNESW":return Self.diagonalCursor(rising:true)
         case "image":
             guard let value,let w=value["width"] as? Int,let h=value["height"] as? Int,
                   (1...128).contains(w),(1...128).contains(h),
@@ -153,9 +168,9 @@ private final class DesktopSurface:NSView {
     override func mouseExited(with event:NSEvent){scrollRemainder=0}
     override func mouseDragged(with event:NSEvent){mouse(event)}
     override func rightMouseDragged(with event:NSEvent){mouse(event)}
-    override func mouseDown(with event:NSEvent){guard inputAvailable,mouseInDesktop(event) else{return};buttons |= 1;mouse(event);onUserInput?()}
+    override func mouseDown(with event:NSEvent){guard inputAvailable,mouseInDesktop(event) else{return};buttons |= 1;mouse(event)}
     override func mouseUp(with event:NSEvent){guard buttons & 1 != 0 else{return};buttons &= ~1;mouse(event,released:true)}
-    override func rightMouseDown(with event:NSEvent){guard inputAvailable,mouseInDesktop(event) else{return};buttons |= 4;mouse(event);onUserInput?()}
+    override func rightMouseDown(with event:NSEvent){guard inputAvailable,mouseInDesktop(event) else{return};buttons |= 4;mouse(event)}
     override func rightMouseUp(with event:NSEvent){guard buttons & 4 != 0 else{return};buttons &= ~4;mouse(event,released:true)}
     override func scrollWheel(with event:NSEvent){
         guard inputAvailable,mouseInDesktop(event),let connection else{return}
@@ -199,7 +214,6 @@ private final class DesktopSurface:NSView {
         releaseInput()
         for value in values {connection?.key(value,down:true)}
         for value in values.reversed(){connection?.key(value,down:false)}
-        onUserInput?()
     }
     @objc func closeDocument(_ sender:Any?){chord([0xffe3,0x77])}
     override func selectAll(_ sender:Any?){chord([0xffe3,0x61])}
@@ -275,7 +289,7 @@ private final class DesktopSurface:NSView {
             consumed.insert(event.keyCode);chord(shift+[0xffe3,value]);return
         }
         synchronizeModifiers(flags)
-        if let value=symbol(event){keys[event.keyCode]=value;connection?.key(value,down:true);onUserInput?()}
+        if let value=symbol(event){keys[event.keyCode]=value;connection?.key(value,down:true)}
     }
     override func keyUp(with event:NSEvent){if consumed.remove(event.keyCode) != nil{return};if let value=keys.removeValue(forKey:event.keyCode){connection?.key(value,down:false)}}
     override func flagsChanged(with event:NSEvent){if inputAvailable && !clipboardBusy {synchronizeModifiers(event.modifierFlags)}}
@@ -334,7 +348,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     private let resized:(DesktopViewport)->Void
 
     var state:[String:Any] {["visible":visible,"fullScreen":window.styleMask.contains(.fullScreen),"fullScreenTransition":fullScreenTransition,"resolutionPending":pendingResolution != nil,"viewWidth":Int(surface.bounds.width),"viewHeight":Int(surface.bounds.height),"backingScale":window.backingScaleFactor,"nativeActive":nativeActive,"width":Int(surface.source.width),"height":Int(surface.source.height),"nativeReceivedFrames":nativeReceivedFrames,"presentedDrawables":presentedDrawables,"lastNativeReceiveHostSeconds":lastNativeReceiveSeconds,"lastPresentationHostSeconds":lastPresentationSeconds,"usesDesktopCursor":surface.usesDesktopCursor,"cursorShape":cursorName as Any? ?? NSNull(),"cursorTracking":cursorLease != nil]}
-    init(launch:@escaping ()->DesktopLaunch?,frameKey:String?,resized:@escaping (DesktopViewport)->Void,input:@escaping ()->Void)throws{
+    init(launch:@escaping ()->DesktopLaunch?,frameKey:String?,resized:@escaping (DesktopViewport)->Void)throws{
         self.launch=launch;self.frameKey=frameKey;self.resized=resized;surface=DesktopSurface(renderer:try WindowRenderer(opaque:true))
         window=NSWindow(contentRect:NSRect(x:140,y:120,width:960,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         super.init()
@@ -343,8 +357,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
             self.presentedDrawables &+= 1
             self.lastPresentationSeconds=ProcessInfo.processInfo.systemUptime
         }
-        surface.onUserInput=input
-        window.title="Desktop Mode";window.isReleasedWhenClosed=false;window.contentView=surface;window.delegate=self
+        window.title="Desktop Windows";window.isReleasedWhenClosed=false;window.contentView=surface;window.delegate=self
         surface.onResize={ [weak self] in self?.publishSize() }
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.backgroundColor = .black
@@ -386,7 +399,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     func cursorConnectionChanged(){releaseCursorLease();refreshCursorLease()}
     func probeCursorFrames(background:UInt32,reply:@escaping ([String:Any])->Void){
         guard visible,nativeActive,pendingResolution == nil,cursorProbe == nil else {
-            reply(["ok":false,"error":"Open an idle, accelerated Desktop Mode window before starting a cursor probe."]);return
+            reply(["ok":false,"error":"Open an idle, accelerated Windows desktop before starting a cursor probe."]);return
         }
         let probe=CursorProbe(background:background,size:surface.source,reply:reply)
         cursorProbe=probe
@@ -465,7 +478,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
         }}
     }
     func stop(){
-        finishCursorProbe(error:"Desktop Mode closed during the cursor probe.")
+        finishCursorProbe(error:"Windows desktop closed during the cursor probe.")
         visible=false;timer?.invalidate();timer=nil;releaseCursorLease();surface.cancelClipboard();surface.releaseInput()
         connectionID=nil;readerID=nil;surface.connection=nil
         desktop?.stop();desktop=nil;native?.stop();native=nil;nativeActive=false;surface.renderer.clear()
@@ -478,13 +491,13 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                 guard let self,self.visible,self.connectionID == id,!self.nativeActive,self.pendingResolution == nil else{return}
                 self.surface.source=NSSize(width:width,height:height)
                 self.surface.renderer.present(pixels,width:width,height:height)
-                if self.window.title != "Desktop Mode" {self.window.title="Desktop Mode"}
+                if self.window.title != "Desktop Windows" {self.window.title="Desktop Windows"}
             },layout:{[weak self] screen in
                 guard let self,self.connectionID == id,!self.nativeActive else{return};self.surface.inputScreen=screen
             },failed:{[weak self] message in
                 guard let self,self.connectionID == id else{return}
                 self.desktop=nil;self.surface.connection=nil;self.releaseCursorLease()
-                if !self.nativeActive {self.window.title="Desktop Mode — \(message)"}
+                if !self.nativeActive {self.window.title="Desktop Windows — \(message)"}
             })
             desktop=client;surface.connection=client;client.start()
         }
@@ -505,7 +518,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                 self.sampleCursorFrame(frame)
                 self.surface.renderer.present(frame)
                 if firstFrame {self.publishSize()}
-                if self.window.title != "Desktop Mode" {self.window.title="Desktop Mode"}
+                if self.window.title != "Desktop Windows" {self.window.title="Desktop Windows"}
             },failed:{[weak self] message in
                 guard let self,self.readerID == id else{return}
                 let wasNative=self.nativeActive
@@ -521,7 +534,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                         guard let self,self.visible,self.pendingResolution != nil,self.native == nil else{return}
                         self.connect()
                     }
-                }else{self.window.title="Desktop Mode — \(message)"}
+                }else{self.window.title="Desktop Windows — \(message)"}
             })
             native=reader;reader.start()
         }

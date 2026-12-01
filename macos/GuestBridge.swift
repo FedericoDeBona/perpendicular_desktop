@@ -2,22 +2,9 @@ import Foundation
 import CryptoKit
 import Network
 
-/// Frame delivery has one coalesced UI drain. Dispatching directly to the main
-/// queue avoids creating an unstructured Swift task for each producer callback.
-enum FrameDelivery {
-    static let direct=true
-    static func main(_ work:@escaping @MainActor @Sendable ()->Void){
-        DispatchQueue.main.async{work()}
-    }
-}
-
-struct GuestPacket: @unchecked Sendable {
-    let header: [String: Any]
-    let pixels: Data
-    let surface:GuestFrameSurface?
-    init(header:[String:Any],pixels:Data=Data(),surface:GuestFrameSurface?=nil){
-        self.header=header;self.pixels=pixels;self.surface=surface
-    }
+// A JSON object decoded from immutable connection data.
+private struct GuestMessage:@unchecked Sendable {
+    let header:[String:Any]
 }
 
 // Owned by one connection's serial receive queue. Keeping the accumulator in
@@ -32,18 +19,14 @@ final class GuestConnection: @unchecked Sendable {
     let id = UUID()
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "perpendicular.guest.connection")
-    private let packet: @MainActor @Sendable (UUID, GuestPacket) -> Void
+    private let packet: @MainActor @Sendable (UUID, [String:Any]) -> Void
     private let ended: @MainActor @Sendable (UUID) -> Void
     private var closed = false
-    private let lock = NSLock()
-    private var frames: [String: GuestPacket] = [:]
-    private var drainScheduled = false
-    private var frameOnly=false // Owned by the connection queue.
     private var helloSeen=false
     private var authorized=false
 
     init(_ connection: NWConnection,
-         packet: @escaping @MainActor @Sendable (UUID, GuestPacket) -> Void,
+         packet: @escaping @MainActor @Sendable (UUID, [String:Any]) -> Void,
          ended: @escaping @MainActor @Sendable (UUID) -> Void) {
         self.connection = connection; self.packet = packet; self.ended = ended
         connection.stateUpdateHandler = { [weak self] state in
@@ -57,10 +40,10 @@ final class GuestConnection: @unchecked Sendable {
         connection.start(queue: queue)
     }
     func cancel() { connection.cancel() }
-    func authorize(frames:Bool){
+    func authorize(){
         queue.async{[weak self] in
             guard let self,!self.authorized else{return}
-            self.authorized=true;self.frameOnly=frames;self.readHeader()
+            self.authorized=true;self.readHeader()
         }
     }
     private func finish() {
@@ -68,7 +51,7 @@ final class GuestConnection: @unchecked Sendable {
         Task { @MainActor [self] in ended(id) }
     }
     func send(_ header: [String: Any]) {
-        let limit=header["operation"] as? String == "clipboard" ? 1_048_576:16384
+        let limit=header["operation"] as? String == "desktop_clipboard" ? 1_048_576:16384
         guard let bytes = try? JSONSerialization.data(withJSONObject: header), bytes.count <= limit else { return }
         var length = UInt32(bytes.count).littleEndian
         var message = withUnsafeBytes(of: &length) { Data($0) }; message.append(bytes)
@@ -98,73 +81,17 @@ final class GuestConnection: @unchecked Sendable {
             self.read(Int(count)) { [weak self] bytes in
                 guard let self, let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                       let kind = object["type"] as? String else { self?.connection.cancel(); return }
-                let packet = GuestPacket(header:object,pixels:Data())
                 if !self.helloSeen {
                     guard kind == "hello" else{self.connection.cancel();return}
                     self.helloSeen=true
-                }else if kind == "hello" {self.connection.cancel();return}
-                if kind == "frame" {
-                    guard let width=object["width"] as? Int, let height=object["height"] as? Int,
-                          width>0,height>0,width<=16_384,height<=16_384,width<=8_388_608/height,
-                          let window=object["window"] as? String, window.utf8.count<192 else {
-                        self.connection.cancel(); return
-                    }
-                    let stride=object["stride"] as? Int ?? width*4
-                    guard stride>=width*4,stride<=width*4+255,stride<=34*1024*1024/height,
-                          object["bytes"] as? Int == stride*height else {
-                        self.connection.cancel();return
-                    }
-                    let encoding=object["encoding"] as? String ?? "raw"
-                    guard encoding == "wgc-gpu",self.frameOnly,object["wireBytes"] as? Int == 0 else {
-                        self.gpuFailure(window,"Immagine della finestra non disponibile.");return
-                    }
-                    if encoding == "wgc-gpu",self.frameOnly,object["wireBytes"] as? Int == 0 {
-                        NativeWindowFrames.shared.copy(packet.header){[weak self] surface,metrics in
-                            guard let self else{return};guard let surface else{self.gpuFailure(window,"Immagine della finestra non disponibile.");return}
-                            var header=packet.header;for (key,value) in metrics{header[key]=value}
-                            // Immutable Mac output is complete before the ordinary receipt.
-                            self.offer(window,GuestPacket(header:header,pixels:Data(),surface:surface))
-                            PipelineTrace.record("wgc-ack-enqueued",surface.traceID)
-                            self.connection.send(content:Data([1]),completion:.contentProcessed{[weak self] error in if error != nil{self?.connection.cancel()}})
-                            self.readHeader()
-                        }
-                    }
-                } else {
-                    Task { @MainActor [self] in self.packet(self.id,packet) }
-                    // Authentication is decided on the main actor. Do not
-                    // allocate pixels or acknowledge a peer before it succeeds.
-                    if kind != "hello" {self.readHeader()}
+                }else if kind == "hello" || kind == "frame" {
+                    self.connection.cancel();return
                 }
+                // Pause after the hello until the main actor authorizes it.
+                let message=GuestMessage(header:object)
+                Task { @MainActor [self] in self.packet(self.id,message.header) }
+                if kind != "hello" {self.readHeader()}
             }
-        }
-    }
-    private func gpuFailure(_ window:String,_ message:String){
-        NativeWindowTrace.record("gpu-only-error",["window":window,"message":message])
-        Task{@MainActor [self] in packet(id,GuestPacket(header:["type":"window_error","window":window,"message":message]))}
-        // Reject this image without ACK. Closing the failed channel lets the
-        // authenticated worker reconnect promptly with its documents intact;
-        // leaving it open stranded every window until a network timeout.
-        connection.cancel()
-    }
-    private func offer(_ window:String,_ value:GuestPacket) {
-        lock.lock()
-        if frames.count >= 16, frames[window] == nil { lock.unlock(); connection.cancel(); return }
-        frames[window]=value
-        let wake = !drainScheduled; drainScheduled=true; lock.unlock()
-        if wake {
-            PipelineTrace.record("wgc-main-enqueued",value.surface?.traceID ?? "")
-            FrameDelivery.main{[self] in drain()}
-        }
-    }
-    @MainActor private func drain() {
-        lock.lock(); let pending=frames; frames.removeAll(keepingCapacity:true); drainScheduled=false; lock.unlock()
-        for value in pending.values {
-            if let surface=value.surface {PipelineTrace.record("wgc-main-dispatch",surface.traceID)}
-            var header=value.header
-            if let received=header.removeValue(forKey:"hostReceivedAt") as? Double {
-                header["hostDispatchMilliseconds"]=max(0,(ProcessInfo.processInfo.systemUptime-received)*1000)
-            }
-            packet(id,GuestPacket(header:header,pixels:value.pixels,surface:value.surface))
         }
     }
 }
@@ -172,33 +99,21 @@ final class GuestConnection: @unchecked Sendable {
 @MainActor
 final class GuestBridge {
     private let listener: NWListener
-    private let individualWindows:Bool
     private let token: String
     private var clients: [UUID:GuestConnection] = [:]
     private var active: UUID?
-    private var activeFrames:UUID?
-    private var identity:String?
-    private var frameChannel:String?
     private var timer: Timer?
     private var lastPacket = Date.distantPast
     private var serial = 0
     private var replies: [Int:(Result<[String:Any],Error>) -> Void] = [:]
     private var sentAt:[Int:Double]=[:]
     private(set) var lastRoundTripMilliseconds=0.0
-    private(set) var frameReceiveMilliseconds=0.0
-    private(set) var lastFrameTimings:[String:Double]=[:]
-    private var nextFrameTrace=0.0
-    var separateFrames:Bool {activeFrames != nil}
-    var onPacket: ((GuestPacket) -> Void)?
+    var onPacket: (([String:Any]) -> Void)?
     var onConnection: ((Bool) -> Void)?
-    var connected: Bool { active != nil }
-    private(set) var windowRefreshAvailable=false
-    private(set) var deviceFocusAvailable=false
-    private(set) var devicePlacementAvailable=false
+    var connected: Bool {active != nil}
     private(set) var desktopCursorAvailable=false
 
-    init(port: UInt16, token: String, individualWindows:Bool=true) throws {
-        self.individualWindows=individualWindows
+    init(port:UInt16,token:String) throws {
         self.token=token
         let tcp=NWProtocolTCP.Options();tcp.noDelay=true
         let parameters=NWParameters(tls:nil,tcp:tcp)
@@ -218,78 +133,38 @@ final class GuestBridge {
         clients[client.id]=client
         Task { @MainActor [weak self] in
             try? await Task.sleep(for:.seconds(5))
-            guard let self, self.active != client.id,self.activeFrames != client.id else { return }
+            guard let self, self.active != client.id else { return }
             self.clients.removeValue(forKey:client.id)?.cancel()
         }
     }
-    private func receive(_ id:UUID,_ packet:GuestPacket) {
+    private func receive(_ id:UUID,_ h:[String:Any]) {
         guard clients[id] != nil else{return}
-        let h=packet.header
         if h["type"] as? String == "hello" {
             guard h["protocol"] as? Int == 1, h["token"] as? String == token,
-                  let session=h["session"] as? Int, session>0, let sid=h["sid"] as? String, sid.hasPrefix("S-1-"),
-                  let epoch=h["epoch"] as? String, epoch.utf8.count<=128 else { clients[id]?.cancel(); return }
-            let incomingIdentity="\(sid)|\(session)|\(epoch)"
-            if h["role"] as? String == "frames" {
-                guard active != nil,identity == incomingIdentity,let frameChannel,h["channel"] as? String == frameChannel,
-                      activeFrames == nil else{clients[id]?.cancel();return}
-                activeFrames=id;clients[id]?.authorize(frames:true);return
-            }
-            guard h["role"] == nil || h["role"] as? String == "control" else{clients[id]?.cancel();return}
+                  let session=h["session"] as? Int,session>0,let sid=h["sid"] as? String,sid.hasPrefix("S-1-"),
+                  let epoch=h["epoch"] as? String,epoch.utf8.count<=128,
+                  h["role"] == nil || h["role"] as? String == "control" else {clients[id]?.cancel();return}
             if let previous=active,previous != id {
                 clients.removeValue(forKey:previous)?.cancel()
-                let pending=replies;replies.removeAll();sentAt.removeAll()
-                for reply in pending.values {reply(.failure(NSError(domain:"Guest",code:2,userInfo:[NSLocalizedDescriptionKey:"Windows reconnected."])))}
+                failPending("Windows reconnected.")
             }
-            if let previous=activeFrames {clients.removeValue(forKey:previous)?.cancel()}
-            activeFrames=nil;frameChannel=nil;identity=incomingIdentity
-            lastFrameTimings=[:];frameReceiveMilliseconds=0
-            clients[id]?.authorize(frames:false)
-            windowRefreshAvailable=(h["capabilities"] as? [String:Any])?["windowRefresh"] as? Bool == true
-            deviceFocusAvailable=(h["capabilities"] as? [String:Any])?["deviceFocus"] as? Bool == true
-            devicePlacementAvailable=(h["capabilities"] as? [String:Any])?["devicePlacement"] as? Bool == true
+            clients[id]?.authorize()
             desktopCursorAvailable=(h["capabilities"] as? [String:Any])?["desktopCursor"] as? Bool == true
             active=id;lastPacket=Date();onConnection?(true)
-            if individualWindows,(h["capabilities"] as? [String:Any])?["frameChannel"] as? Bool == true {
-                let channel=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
-                frameChannel=channel
-                let options:[String:Any]=["channel":channel,"rowAlignment":256,"gpuFrames":true]
-                command("frame_channel",options,timeout:.seconds(5)){[weak self] result in
-                    if case .failure=result,self?.active == id {self?.clients[id]?.cancel()}
-                }
-            }
-        }
-        if activeFrames == id,h["type"] as? String == "window_error" {onPacket?(packet);return}
-        if activeFrames == id {
-            guard h["type"] as? String == "frame" else{clients[id]?.cancel();return}
-            recordFrameTimings(h)
-            onPacket?(packet);return
         }
         guard active==id else { return }
         lastPacket=Date()
-        if h["type"] as? String == "frame" {recordFrameTimings(h)}
         if h["type"] as? String == "reply", let request=h["request"] as? Int, let reply=replies.removeValue(forKey:request) {
             if let started=sentAt.removeValue(forKey:request){lastRoundTripMilliseconds=(ProcessInfo.processInfo.systemUptime-started)*1000}
             if h["ok"] as? Bool == true { reply(.success(["value":h["result"] ?? [:]])) }
             else { reply(.failure(NSError(domain:"Guest",code:1,userInfo:[NSLocalizedDescriptionKey:h["message"] as? String ?? "Windows could not complete this request."]))) }
         }
-        onPacket?(packet)
+        onPacket?(h)
     }
-    private func recordFrameTimings(_ header:[String:Any]) {
-        let keys=["guestReadbackSlots","guestReadbackBands","guestBufferReused","guestCopySubmitMilliseconds","guestMapMilliseconds","guestPixelCopyMilliseconds","guestUnmapMilliseconds",
-                  "guestFrameAgeAtSendMilliseconds","guestReadbackMilliseconds","guestBackpressureMilliseconds","guestQueueMilliseconds",
-                  "hostReceiveMilliseconds","hostDispatchMilliseconds","hostReadCallbacks","guestEncodeMilliseconds","hostDecodeMilliseconds","wireBytes","bytes"]
-        lastFrameTimings=keys.reduce(into:[:]) {value,key in
-            if let number=header[key] as? Double,number.isFinite,number>=0,number <= ((key == "wireBytes" || key == "bytes") ? 34*1024*1024:60000) {value[key]=number}
-        }
-        frameReceiveMilliseconds=lastFrameTimings["hostReceiveMilliseconds"] ?? 0
-        NativeWindowTrace.record("received",header)
-        guard ProcessInfo.processInfo.environment["PERPENDICULAR_STATE_TRACE"] == "1" else{return}
-        let now=ProcessInfo.processInfo.systemUptime
-        guard now>=nextFrameTrace else{return};nextFrameTrace=now+1
-        var value:[String:Any]=["type":"frame_pipeline","timings":lastFrameTimings]
-        for key in ["window","sequence","width","height","bytes"] {value[key]=header[key]}
-        if let data=try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]){try? FileHandle.standardError.write(contentsOf:data+Data([10]))}
+    private func failPending(_ message:String){
+        let pending=replies;replies.removeAll();sentAt.removeAll()
+        let error=NSError(domain:"Guest",code:2,userInfo:[NSLocalizedDescriptionKey:message])
+        for reply in pending.values {reply(.failure(error))}
     }
     func disconnect(){
         let previous=Array(clients.values)
@@ -299,13 +174,9 @@ final class GuestBridge {
     }
     private func disconnected(_ id:UUID) {
         clients.removeValue(forKey:id)
-        if activeFrames == id {activeFrames=nil;if let active{clients[active]?.cancel()}}
-        guard active==id else { return }
-        active=nil;identity=nil;frameChannel=nil;lastFrameTimings=[:];frameReceiveMilliseconds=0;windowRefreshAvailable=false;deviceFocusAvailable=false;devicePlacementAvailable=false;desktopCursorAvailable=false
-        if let frame=activeFrames {activeFrames=nil;clients.removeValue(forKey:frame)?.cancel()}
-        let pending=replies;replies.removeAll()
-        sentAt.removeAll()
-        for reply in pending.values { reply(.failure(NSError(domain:"Guest",code:2,userInfo:[NSLocalizedDescriptionKey:"Windows disconnected."]))) }
+        guard active==id else{return}
+        active=nil;desktopCursorAvailable=false
+        failPending("Windows disconnected.")
         onConnection?(false)
     }
     private func heartbeat() {

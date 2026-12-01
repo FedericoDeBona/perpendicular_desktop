@@ -1,13 +1,12 @@
-//! Explicit topology diagnostics, primary selection and exact extended layout.
+//! Display diagnostics and exact mode and DPI for the single desktop.
 //! Reading does not start a graphics device. Applying verifies Windows' result.
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, thread, time::Duration};
+use std::{thread, time::Duration};
 use windows::Win32::{
     Devices::{Display::*, DeviceAndDriverInstallation::{CM_Get_Device_Interface_PropertyW, CR_SUCCESS},
         Properties::{DEVPKEY_Device_InstanceId, DEVPROP_TYPE_STRING, DEVPROPTYPE}},
     Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
-    Foundation::RECT,
 };
 use windows::core::PCWSTR;
 
@@ -27,13 +26,7 @@ struct Layout {
     primary: bool,
     #[serde(default)]
     dpi: Option<u32>,
-    #[serde(default, rename = "workArea")]
-    work_area: Option<Area>,
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Area { x: i32, y: i32, width: i32, height: i32 }
 
 impl Topology {
     fn read() -> Result<Self, String> {
@@ -139,141 +132,34 @@ impl Topology {
                 "x":source.position.x,"y":source.position.y,
                 "width":source.width,"height":source.height}));
         }
-        let mut monitors=super::display::snapshot();
-        if let Some(displays)=monitors["displays"].as_array_mut() {
-            for monitor in displays {
-                let get=|fields:&Value,key:&str|fields[key].as_i64().and_then(|v|i32::try_from(v).ok()).ok_or("Invalid monitor bounds");
-                let rect=|fields:&Value|->Result<RECT,String>{let x=get(fields,"x")?;let y=get(fields,"y")?;
-                    Ok(RECT{left:x,top:y,right:x+get(fields,"width")?,bottom:y+get(fields,"height")?})};
-                let area=super::window_control::app_work_area(rect(monitor)?,rect(&monitor["workArea"])?);
-                monitor["appWorkArea"]=json!({"x":area.left,"y":area.top,"width":area.right-area.left,"height":area.bottom-area.top});
-            }
-        }
-        Ok(json!({"paths":paths,"monitors":monitors}))
+        Ok(json!({"paths":paths,"monitors":super::display::snapshot()}))
     }
 
-    fn select_primary(&mut self, name: &str) -> Result<(), String> {
-        let names = self
-            .paths
-            .iter()
-            .map(Self::source_name)
-            .collect::<Result<Vec<_>, _>>()?;
-        let matches = names
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.eq_ignore_ascii_case(name))
-            .map(|(i, _)| i)
-            .collect::<Vec<_>>();
-        if matches.len() != 1 {
-            return Err("Expected exactly one active display with the requested name".into());
+    fn set_mode(&mut self, desktop: &Layout, apply: bool) -> Result<(), String> {
+        if self.paths.len() != 1 || !desktop.primary || desktop.x != 0 || desktop.y != 0
+            || desktop.device.contains('\0')
+            || !(640..=4096).contains(&desktop.width) || !(480..=4096).contains(&desktop.height)
+            || u64::from(desktop.width) * u64::from(desktop.height) > 8_388_608
+        {
+            return Err("Expected one primary desktop at the origin with a supported size".into());
         }
-        let selected = matches[0];
-        // Cloned paths need a separate policy; never translate one source twice.
-        let indices = self
-            .paths
-            .iter()
-            .map(|p| self.source_index(p))
-            .collect::<Result<Vec<_>, _>>()?;
-        if indices.iter().copied().collect::<BTreeSet<_>>().len() != indices.len() {
-            return Err(
-                "Primary selection requires extended displays, without cloned sources".into(),
-            );
+        if desktop.dpi.is_some_and(|dpi| ![96,120,144,168,192,216,240,288].contains(&dpi)) {
+            return Err("Unsupported display DPI".into());
         }
-        let origin = unsafe { self.modes[indices[selected]].Anonymous.sourceMode.position };
-        for index in indices {
-            let source = unsafe { &mut self.modes[index].Anonymous.sourceMode };
-            source.position.x = source
-                .position
-                .x
-                .checked_sub(origin.x)
-                .ok_or("Display X overflow")?;
-            source.position.y = source
-                .position
-                .y
-                .checked_sub(origin.y)
-                .ok_or("Display Y overflow")?;
+        let index = self.source_index(&self.paths[0])?;
+        let path = &mut self.paths[0];
+        if !Self::source_name(path)?.eq_ignore_ascii_case(&desktop.device) {
+            return Err("Requested desktop does not match the active display".into());
         }
-        self.paths.swap(0, selected);
-        self.apply()
-    }
-
-    fn arrange(&mut self, layout: &[Layout]) -> Result<(), String> {
-        self.arrange_validated(layout, true)
-    }
-
-    fn arrange_validated(&mut self, layout: &[Layout], apply: bool) -> Result<(), String> {
-        if layout.len() != self.paths.len() || layout.iter().filter(|m| m.primary).count() != 1 {
-            return Err("Layout must describe every active display and one primary".into());
+        let source = unsafe { &mut self.modes[index].Anonymous.sourceMode };
+        if source.width != desktop.width || source.height != desktop.height {
+            source.width = desktop.width;
+            source.height = desktop.height;
+            // Windows must find the target timing for this exact source mode.
+            path.targetInfo.Anonymous.modeInfoIdx = u32::MAX;
         }
-        for (i, monitor) in layout.iter().enumerate() {
-            if monitor.device.contains('\0')
-                || monitor.x.abs_diff(0) > 1_000_000
-                || monitor.y.abs_diff(0) > 1_000_000
-                || !(640..=4096).contains(&monitor.width)
-                || !(480..=4096).contains(&monitor.height)
-                || u64::from(monitor.width) * u64::from(monitor.height) > if !monitor.primary && monitor.work_area.is_some() {16_777_216} else {8_388_608}
-                || (monitor.primary && (monitor.x != 0 || monitor.y != 0))
-            {
-                return Err("Invalid display layout coordinates or dimensions".into());
-            }
-            if monitor.dpi.is_some_and(|dpi| ![96,120,144,168,192,216,240,288].contains(&dpi)) {
-                return Err("Unsupported display DPI".into());
-            }
-            if let Some(area) = &monitor.work_area {
-                if area.width < 160 || area.height < 100 || i64::from(area.width)*i64::from(area.height)>8_388_608
-                    || area.x < monitor.x || area.y < monitor.y
-                    || i64::from(area.x)+i64::from(area.width) > i64::from(monitor.x)+i64::from(monitor.width)
-                    || i64::from(area.y)+i64::from(area.height) > i64::from(monitor.y)+i64::from(monitor.height) {
-                    return Err("Work area must fit its display".into());
-                }
-            }
-            for other in &layout[..i] {
-                if monitor.device.eq_ignore_ascii_case(&other.device)
-                    || (monitor.x < other.x + other.width as i32
-                        && other.x < monitor.x + monitor.width as i32
-                        && monitor.y < other.y + other.height as i32
-                        && other.y < monitor.y + monitor.height as i32)
-                {
-                    return Err(
-                        "Extended displays must have distinct names and non-overlapping rectangles"
-                            .into(),
-                    );
-                }
-            }
-        }
-        let indices = self
-            .paths
-            .iter()
-            .map(|p| self.source_index(p))
-            .collect::<Result<Vec<_>, _>>()?;
-        if indices.iter().copied().collect::<BTreeSet<_>>().len() != indices.len() {
-            return Err("Layout requires extended displays without cloned sources".into());
-        }
-        let mut primary = None;
-        for (i, path) in self.paths.iter_mut().enumerate() {
-            let name = Self::source_name(path)?;
-            let monitor = layout
-                .iter()
-                .find(|m| m.device.eq_ignore_ascii_case(&name))
-                .ok_or("Requested layout does not match the active display names")?;
-            let source = unsafe { &mut self.modes[indices[i]].Anonymous.sourceMode };
-            if source.width != monitor.width || source.height != monitor.height {
-                source.width = monitor.width;
-                source.height = monitor.height;
-                // Ask Windows to find the target timing for this exact source
-                // raster. No ALLOW_CHANGES: never silently substitute a mode.
-                // DISPLAYCONFIG_PATH_MODE_IDX_INVALID is a C macro, omitted
-                // from these generated bindings.
-                path.targetInfo.Anonymous.modeInfoIdx = u32::MAX;
-            }
-            source.position.x = monitor.x;
-            source.position.y = monitor.y;
-            if monitor.primary {
-                primary = Some(i);
-            }
-        }
-        self.paths
-            .swap(0, primary.ok_or("Primary display not active")?);
+        source.position.x = 0;
+        source.position.y = 0;
         if apply { self.apply() } else { Ok(()) }
     }
 
@@ -332,117 +218,44 @@ fn set_dpi(path: &DISPLAYCONFIG_PATH_INFO, dpi: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn matches(description: &Value, layout: &[Layout], include_dpi: bool) -> bool {
-    description["monitors"]["displays"].as_array().is_some_and(|displays|
-        displays.len()==layout.len() && layout.iter().all(|m| displays.iter().any(|d|
-            d["device"].as_str().is_some_and(|v|v.eq_ignore_ascii_case(&m.device)) && d["x"]==m.x && d["y"]==m.y
-                && d["width"]==m.width && d["height"]==m.height && d["primary"]==m.primary
-                && (!include_dpi || m.dpi.is_none_or(|dpi|d["dpi"]==dpi)))))
+fn matches(description: &Value, desktop: &Layout, include_dpi: bool) -> bool {
+    let Some(displays) = description["monitors"]["displays"].as_array() else { return false };
+    let [display] = displays.as_slice() else { return false };
+    display["device"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(&desktop.device))
+        && display["x"] == 0 && display["y"] == 0 && display["primary"] == true
+        && display["width"] == desktop.width && display["height"] == desktop.height
+        && (!include_dpi || desktop.dpi.is_none_or(|dpi| display["dpi"] == dpi))
 }
 
 pub fn snapshot() -> Result<Value, String> { Topology::read()?.describe() }
 
 pub fn configure(value: &Value) -> Result<Value, String> {
-    let layout: Vec<Layout> = serde_json::from_value(value["layout"].clone()).map_err(|e|format!("Invalid layout: {e}"))?;
+    let [desktop]: [Layout; 1] = serde_json::from_value(value["layout"].clone())
+        .map_err(|error| format!("Invalid desktop layout: {error}"))?;
     let mut topology = Topology::read()?;
-    // Always validate the full input, even if its raster already matches.
-    let already_matches = matches(&topology.describe()?, &layout, false);
-    topology.arrange_validated(&layout, !already_matches)?;
-    let current = Topology::read()?;
-    for monitor in &layout {
-        if let Some(dpi) = monitor.dpi {
-            let path = current.paths.iter().find(|p| Topology::source_name(p).is_ok_and(|v|v.eq_ignore_ascii_case(&monitor.device)))
-                .ok_or("Display disappeared during DPI update")?;
-            set_dpi(path, dpi)?;
-        }
+    let already_matches = matches(&topology.describe()?, &desktop, false);
+    topology.set_mode(&desktop, !already_matches)?;
+    if let Some(dpi) = desktop.dpi {
+        let current = Topology::read()?;
+        let path = current.paths.iter()
+            .find(|path| Topology::source_name(path).is_ok_and(|name| name.eq_ignore_ascii_case(&desktop.device)))
+            .ok_or("Display disappeared during DPI update")?;
+        set_dpi(path, dpi)?;
     }
     for _ in 0..15 {
         let description = snapshot()?;
-        if matches(&description,&layout,true) {
-            let areas=layout.iter().filter_map(|m|m.work_area.as_ref().map(|a|(
-                RECT{left:m.x,top:m.y,right:m.x+m.width as i32,bottom:m.y+m.height as i32},
-                RECT{left:a.x,top:a.y,right:a.x+a.width,bottom:a.y+a.height}))).collect();
-            super::window_control::set_app_work_areas(areas)?;
-            return snapshot();
+        if matches(&description, &desktop, true) {
+            return Ok(description);
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Err("Windows did not confirm display layout and DPI".into())
+    Err("Windows did not confirm desktop mode and DPI".into())
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    if let [flag, data] = args {
-        if flag == "--layout" && data.len() <= 8192 {
-            let layout: Value = serde_json::from_str(data).map_err(|e|format!("Invalid layout: {e}"))?;
-            println!("{}", configure(&json!({"layout":layout}))?);
-            return Ok(());
-        }
+    if !args.is_empty() {
+        return Err("Expected display-topology without arguments".into());
     }
-    let mut topology = Topology::read()?;
-    let (primary, layout) = match args {
-        [] => {
-            println!("{}", topology.describe()?);
-            return Ok(());
-        }
-        [flag, name] if flag == "--primary" && !name.contains('\0') => (Some(name.as_str()), None),
-        [flag, data] if flag == "--layout" && data.len() <= 8192 => (
-            None,
-            Some(
-                serde_json::from_str::<Vec<Layout>>(data)
-                    .map_err(|e| format!("Invalid layout: {e}"))?,
-            ),
-        ),
-        _ => {
-            return Err(
-                "Expected display-topology [--primary ACTIVE_DEVICE_NAME | --layout JSON_ARRAY]"
-                    .into(),
-            );
-        }
-    };
-    if let Some(name) = primary {
-        topology.select_primary(name)?;
-    }
-    if let Some(layout) = &layout {
-        topology.arrange(layout)?;
-    }
-    for _ in 0..10 {
-        let actual = Topology::read()?;
-        let description = actual.describe()?;
-        let confirmed = description["monitors"]["displays"]
-            .as_array()
-            .is_some_and(|displays| {
-                if let Some(name) = primary {
-                    displays.iter().any(|d| {
-                        d["device"]
-                            .as_str()
-                            .is_some_and(|v| v.eq_ignore_ascii_case(name))
-                            && d["primary"] == true
-                            && d["x"] == 0
-                            && d["y"] == 0
-                    })
-                } else if let Some(layout) = &layout {
-                    displays.len() == layout.len()
-                        && layout.iter().all(|m| {
-                            displays.iter().any(|d| {
-                                d["device"]
-                                    .as_str()
-                                    .is_some_and(|v| v.eq_ignore_ascii_case(&m.device))
-                                    && d["x"] == m.x
-                                    && d["y"] == m.y
-                                    && d["width"] == m.width
-                                    && d["height"] == m.height
-                                    && d["primary"] == m.primary
-                            })
-                        })
-                } else {
-                    false
-                }
-            });
-        if confirmed {
-            println!("{description}");
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    Err("Windows accepted the request but did not confirm the requested display layout".into())
+    println!("{}", snapshot()?);
+    Ok(())
 }

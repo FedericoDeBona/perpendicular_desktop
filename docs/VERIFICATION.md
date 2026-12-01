@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 1 dicembre — Perpendicular solo desktop Windows
+
+- **Implementazione.** Launcher 0.2.105 per apertura del desktop, spegnimento e impostazioni. Prima dell'azione esplicita Windows resta spento. Rimossi front-end delle singole app, catalogo, trasferimenti, uscite dedicate, ricevitore WGC, hook Windows, trasporto delle immagini e controlli relativi. Conservati input e scanout desktop, cartelle, rete, appunti e identità PCI primaria già usata dalla VM. Le ricette storiche restano legate ai binari grafici qualificati.
+- **Build.** ARM64 Windows e Swift compilati. Il controllo finale richiede il guest esclusivo desktop con puntatore e DPI. Firma persistente, verifiche CPU/RAM/OpenGL/x86/video e test stato launcher superati. Il primo typecheck ha individuato due forme diagonali ancora usate dal desktop, recuperate nel codice della vista. Il primo build Windows ha respinto un commento rimasto senza dichiarazione, rimosso prima del build riuscito.
+- **Distribuzione preliminare nella main.** La versione iniziale 0.2.105 è stata installata dopo arresto normale autorizzato. Il launcher mostrava Windows spento, apriva le impostazioni e mostrava tre cartelle selezionate. Il pulsante di avvio ha aperto la console e avviato Windows. Il primo avvio lento è stato interrotto con SIGTERM da Monitoraggio Attività durante il caricamento. Prova end-to-end da completare durante il nuovo avvio. Clone non eseguito.
+
 ## 1 dicembre — Copia corrente di LinkManager ARM64 nel progetto
 
 - **Installazione Windows.** Letto in sola lettura il disco della VM principale spenta. I tre EXE e i quattro file del pacchetto in `C:\ProgramData\Perpendicular\LinkManagerArm64-20261028` coincidono con la v4. Anche `C:\Windows\System32\drivers\tap0901.sys` coincide con il driver TAP ARM64 9.27.0 fissato dalla ricetta. SHA-256 del Tray installato `96c4e545f2eb51634f3e0bb3a34ad9d9af43c52457e39f07bea5768f6837e42c`. Il Tray delle due copie sulla Scrivania aveva SHA-256 diversi. Perpendicular 0.2.104 contiene il relay in `Resources/Network` e Windows usa la propria installazione LinkManager.

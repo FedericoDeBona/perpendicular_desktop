@@ -19,7 +19,6 @@ def prepare(app):
  for name,expected in value['files'].items():
   file=(root/name).resolve()
   if not file.is_relative_to(root.resolve()) or hashlib.sha256(file.read_bytes()).hexdigest()!=expected:raise ValueError('Graphics runtime member differs: '+name)
- if value.get('app_monitor_mode_version')!=1:raise ValueError('The qualified app-monitor graphics runtime is required.')
  path.write_text(json.dumps(value,indent=2)+'\n')
  probe=subprocess.run([str(root/'bin/qemu-system-aarch64'),'-S','-machine','virt,gic-version=3,highmem=off','-accel','hvf','-cpu','host','-m','128','-nodefaults','-display','none','-monitor','none','-serial','none','-qmp','stdio'],input='{"execute":"qmp_capabilities"}\n{"execute":"quit"}\n',text=True,capture_output=True,timeout=15)
  if probe.returncode!=0:raise ValueError('Graphics runtime failed its diskless startup check.')

@@ -1,4 +1,4 @@
-use super::{icons, wire::Outbox};
+use super::{base64, wire::Outbox};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -482,6 +482,6 @@ unsafe fn bitmap(cursor: HCURSOR) -> Option<Value> {
             }
         }
         Some(json!({"name":"image","width":width,"height":height,
-            "x":details.xHotspot,"y":details.yHotspot,"bgra":icons::base64(&image)}))
+            "x":details.xHotspot,"y":details.yHotspot,"bgra":base64::base64(&image)}))
     }
 }

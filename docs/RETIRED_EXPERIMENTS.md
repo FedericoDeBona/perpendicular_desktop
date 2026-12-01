@@ -24,7 +24,9 @@ Anche la documentazione operativa è stata ripulita: rimossi i resoconti separat
 
 In particolare il difetto Wait/Signal riprodotto con il driver ufficiale v0.4 e [segnalato nell'issue8](https://github.com/osy/kvm-guest-drivers-windows/issues/8#issuecomment-6374085762) resta aperto in GFX-007 e TODO-016. Qui sono ritirati soltanto i tentativi kernel/UMD/gate che cercavano di correggerlo; la sincronizzazione GPU non è una valutazione conclusa con successo.
 
-La nuova richiesta di launcher riprende soltanto il percorso immagini GPU già presente nel worker installato: ora è nei sorgenti attivi `guest/src/windows/gpu.rs`, `macos/NativeWindowFrames.swift` e `macos/NativeTransport/gpu-receiver.*`, con endpoint legato alla VM selezionata. Non è il ripristino dei prototipi IVSHMEM o delle candidate kernel ritirate.
+## 1 dicembre — Finestre individuali e catalogo di app
+
+L'utente ha scelto il solo desktop Windows. Ritirati catalogo, trasferimento, controllo e cattura delle finestre individuali, hook Windows, trasporto immagini dedicato e uscite app Mac. Il codice precedente è recuperabile da `5d4b937`. Il percorso di scanout desktop rimane attivo. I pin e i sorgenti storici del renderer già qualificato sono conservati per riprodurre le release grafiche esistenti.
 
 
 ## 25 ottobre — Pacing del frontend a richiesta (non distribuito)

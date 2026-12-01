@@ -6,7 +6,7 @@ Questa pagina descrive la base desktop scelta il 25 ottobre 2026. Identità dell
 
 Swift 6, AppKit e Metal gestiscono finestra Mac, input e presentazione. `VirtualMachine.swift` gestisce QEMU/HVF, QMP e la sessione della VM; `RuntimeStore.swift` conserva una copia autonoma e verificata dei binari in `Runtimes/<hash>/` nella cartella della macchina. La pulizia dei prodotti di build non deve rimuovere il runtime dei processi in uso.
 
-Il guest Rust ARM64 espone controllo, stato del display e comandi nella sessione Windows. L’app principale apre il catalogo unico delle app Windows, con ultime aperte in alto e «Apri Windows» sempre accessibile. Impostazioni sostituisce il pannello processi nella UI Mac: CPU, RAM iniziale, RAM automatica, limite totale, minimo in background e riserva. Il vecchio flag interno `PerpendicularDesktopOnly` conserva ora la politica di resize del desktop, non nasconde più il catalogo. Finestre già aperte ripristinate dietro alla libreria; un’apertura esplicita dal launcher può attivare la propria finestra. Nella IoT principale il servizio PerpendicularRestart è Running e avvia il worker corrispondente ai sorgenti attivi. I vecchi task dei clone non fanno parte di questa installazione.
+Il launcher espone avvio e apertura del desktop, spegnimento e impostazioni. Il guest Rust ARM64 espone stato e configurazione del display, appunti, forme del puntatore e comandi circoscritti alla sessione Windows. Il trasporto grafico riguarda l'unica uscita Windows. Le finestre appartengono al desktop Windows.
 
 `DesktopConnection.swift` usa il socket RFB privato per input e riconfigurazione del monitor. Quando Native3D produce una superficie valida, `NativeDisplay.swift` importa la memoria condivisa e sospende le richieste di pixel RFB. Il presenter copia la superficie in una texture Metal propria e conferma il frame dopo il completamento GPU. Ridisegno e resize del contenitore riusano la texture locale. Il percorso comprende una copia GPU; non è una promessa di zero-copy.
 
@@ -60,21 +60,6 @@ Il socket locale è privato e controlla l’UID del chiamante; il bridge guest u
 `bootstrap-guest.py` seleziona la IoT per default; `--machine-directory` permette un'altra destinazione esplicita. `--graphics-driver-dir PATH --dry-run` verifica i pin e il Native3D di `.build/Perpendicular.app` senza creare o collegare media. `--memory-driver-dir` aggiunge i driver RAM firmati. Gli installer verificano nuovamente hash e cataloghi e usano normale elevazione, senza disattivare protezioni o forzare riavvii. La rimozione di vecchie integrazioni rimane un'opzione separata per casi espliciti.
 
 Nessun aggiornamento o cambio di profilo deve perdere documenti o modificare la VM sbagliata. La verifica minima deve riguardare il passaggio cambiato nell’app reale; build e firma, da sole, non qualificano l’uso Windows. Problemi aperti e direzioni rinviate sono nel [registro](KNOWN_ISSUES.md) e nel [piano](RESTART_PLAN.md).
-
-
-## Libreria, icone e finestre integrate
-
-`LauncherLibrary.swift` conserva catalogo, preferiti e conteggio/data delle aperture accettate nella cartella `Launcher/` della singola VM. La vista iniziale propone app essenziali e usate, con precedenza ai preferiti; “Recenti” ordina per ultima apertura, ricerca e “Tutte le app” mantengono disponibile il catalogo completo. Non vengono enumerate app native del Mac. I dati di utilizzo rimangono locali.
-
-Il guest richiede alla Shell icone ICONONLY a 256×256, originali e senza anteprime di documenti. Il Mac verifica PNG, dimensioni, limite 512 KiB e SHA256 prima di usare o salvare l’immagine. Cache `Launcher/icons-256`, indice con hash e revisione: una riapertura o un aggiornamento del catalogo invariato non richiedono nuove icone. Quando il catalogo fornisce una revisione diversa dell’icona, viene invalidato il solo elemento, senza svuotare tutto. I file sono privati e non appartengono al repository.
-
-Esplora file ha un target namespace `::{…}`: non è un drive mancante. Il filtro per file inesistenti ora richiede una lettera prima di `:`. Esplora file ed Edge che riusano un processo esistente vengono riconosciuti per percorso eseguibile completo e classe ammessa, oltre ai controlli utente/sessione già presenti; non dal titolo. Progman, WorkerW e taskbar dello stesso Explorer non vengono integrati come finestre dell’app.
-
-`NativeWindowFrames.swift`, ricevitore C e `guest/src/windows/gpu.rs` riprendono il protocollo GPU del worker che era già installato. L’endpoint privato è associato a directory e UUID della VM, con verifica del QEMU e del vecchio proprietario prima del riuso. Sul canale frame viaggiano metadati e ACK; la copia GPU Mac precede l’ACK. Sono richiesti renderer/worker corrispondenti, senza fallback pixel TCP o WARP. IVSHMEM non è ripristinato.
-
-Un frame accettato, metadati della stessa misura e completamento Metal possono arrivare in ordini diversi. La transizione iniziale li riconcilia senza attendere un secondo frame di una finestra statica. Il solo timeout dell’attesa non invalida l’ID già richiesto; errori effettivi, geometrie in corso e immagini respinte mantengono i propri blocchi. Questa correzione non risolve contenuti WGC incompleti o tutte le catture ferme.
-
-Il pannello Schermi usa il risultato effettivo di display_info. La base corrente espone una sola uscita: N+1 richiede ancora un driver/runtime compatibile con più uscite. Le prove negative e il prossimo passo sono in WIN-003; non sono state cambiate protezioni o simulate uscite per rendere visibile un controllo.
 
 
 ## RAM dinamica opzionale

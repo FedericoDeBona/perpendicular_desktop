@@ -3,7 +3,7 @@ use std::mem::size_of;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 /// Read the current memory manager totals, including memory added at runtime.
-/// No allocation, privilege change, driver dependency or WGC work is required.
+/// No allocation, privilege change or driver dependency is required.
 pub fn status() -> Result<Value, String> {
     let mut state = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,

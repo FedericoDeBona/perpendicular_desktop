@@ -98,7 +98,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=12, choices=range(5, 61))
     parser.add_argument("--output", type=Path, required=True, help="New private JSON file outside Git")
     parser.add_argument("--gpu", action="store_true", help="Include raw per-client AGX GPU counters, when available")
-    parser.add_argument("--require-idle", action="store_true", help="Refuse endpoints with Desktop or Seamless windows open")
+    parser.add_argument("--require-idle", action="store_true", help="Refuse endpoints with the Windows desktop open")
     options = parser.parse_args()
     if options.output.resolve().is_relative_to(Path(__file__).resolve().parent.parent):
         parser.error("Save private measurements outside the repository")
@@ -139,8 +139,8 @@ def main():
                 "--socket", str(root / "Control/control.sock"), command], text=True))["result"]
         status = control("status")
         if options.require_idle and (not status["connected"] or not status["machineRunning"] or
-                status["windowCount"] != 0 or status["desktop"].get("visible") is not False):
-            raise RuntimeError("The VM is not connected and idle without Desktop/Seamless windows")
+                status["desktop"].get("visible") is not False):
+            raise RuntimeError("The VM must be connected with the desktop closed")
         clock = control("pipeline_clock")
         # Frontend BlockBackend accounting is populated by NVMe. The node
         # variant can return all-zero counters even during real I/O.
@@ -164,13 +164,11 @@ def main():
                 gpu = {"unavailable": str(error)}
         return {"monotonic": time.monotonic(), "processes": {str(p): usage(p) for p, _ in processes}, "gpu": gpu,
                 "blocks": [{k: v for k, v in b.items() if k in ("node-name", "stats")} for b in blocks],
-                "memory": status["memory"], "desktop": status["desktop"], "windowCount": status["windowCount"],
+                "memory": status["memory"], "desktop": status["desktop"],
                 "networkObservation": status.get("networkObservation", {}),
-                "catalogue": {key: status.get("launcher", {}).get(key) for key in ("catalogueAutomaticEligible", "catalogueRefreshes")},
                 "guestClock": clock,
                 "nativeGraphics": native, "cpuWaiting": cpu_waiting,
                 "cpuIdle": status.get("cpuIdle"),
-                "gpuCache": status["windowGPUCache"],
                 "vmStat": subprocess.check_output(["vm_stat"], text=True),
                 "swap": subprocess.check_output(["sysctl", "-n", "vm.swapusage"], text=True)}
 

@@ -1,4 +1,4 @@
-//! User/session-scoped process identities for application window transitions.
+//! User/session-scoped process inspection and control.
 use super::identity::{self, Handle};
 use windows::Win32::{
     Foundation::{FILETIME, WAIT_TIMEOUT},
@@ -88,8 +88,7 @@ impl Process {
     }
 }
 
-/// One bounded snapshot, shared by the application's discovery pass. Process
-/// names are not identities and no WMI/provider or executable is started here.
+/// Take one bounded process snapshot without starting a WMI provider.
 pub fn snapshot() -> Option<Vec<(u32, u32)>> {
     unsafe {
         let snapshot = Handle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?);
@@ -110,47 +109,6 @@ pub fn snapshot() -> Option<Vec<(u32, u32)>> {
         }
         Some(result)
     }
-}
-
-/// Follow only a live, already authenticated parent. A dead/reused parent PID
-/// without such an identity never authorizes attaching an unrelated window.
-pub fn descendants(
-    table: &[(u32, u32)],
-    roots: &[Process],
-    sid: &str,
-    session: u32,
-    limit: usize,
-) -> Vec<Process> {
-    let mut found: Vec<Process> = Vec::new();
-    for _ in 0..8 {
-        let previous = found.len();
-        for &(pid, parent) in table {
-            if found.len() >= limit {
-                return found;
-            }
-            if roots.iter().chain(&found).any(|p| p.identity.pid == pid) {
-                continue;
-            }
-            let Some(parent) = roots
-                .iter()
-                .chain(&found)
-                .find(|p| p.identity.pid == parent && p.alive())
-                .map(|p| p.identity)
-            else {
-                continue;
-            };
-            let Some(child) = Process::open(pid, sid, session) else {
-                continue;
-            };
-            if child.identity.creation >= parent.creation {
-                found.push(child);
-            }
-        }
-        if found.len() == previous {
-            break;
-        }
-    }
-    found
 }
 
 /// Reopen with minimal termination rights and validate that exact handle. Never

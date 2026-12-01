@@ -21,7 +21,7 @@ private final class DrawableAccess:@unchecked Sendable {
     }
 }
 
-/// Presents a desktop lease, immutable GPU window image or legacy pixel image.
+/// Presents the desktop scanout or its pixel fallback.
 @MainActor
 final class WindowRenderer {
     let layer=CAMetalLayer()
@@ -30,9 +30,8 @@ final class WindowRenderer {
     private let pipeline:any MTLRenderPipelineState
     private var texture:(any MTLTexture)?
     private var external:NativeDisplayFrame?
-    private var shared:GuestFrameSurface?
     private var nativeCache=false
-    private var opaque:Bool
+    private let opaque:Bool
     private var pixels=Data()
     private var pixelStride=0
     private var size=NSSize.zero
@@ -52,15 +51,6 @@ final class WindowRenderer {
     private var traceSource=""
     var onError:((String)->Void)?
     var onPresented:((UInt64)->Void)?
-    private var copySharedSurface=false
-    func setPrivateSurfaceCopy(_ enabled:Bool){
-        copySharedSurface=enabled;dirty=true;draw()
-    }
-    func setOpaquePresentation(_ enabled:Bool){
-        opaque=enabled;layer.isOpaque=enabled
-        dirty=true;draw()
-    }
-
     // Device and pipeline are immutable and shared by all window presenters.
     // Keep command queues per presenter so a slow window does not change the
     // ordering or retirement of another window's frames. Cache only success.
@@ -122,31 +112,22 @@ final class WindowRenderer {
     func present(_ pixels:Data,width:Int,height:Int,stride:Int?=nil,presentationID:UInt64=0){
         traceSource=""
         self.presentationID=presentationID
-        external=nil;shared=nil;nativeCache=false
+        external=nil;nativeCache=false
         self.pixels=pixels;pixelStride=stride ?? width*4;size=NSSize(width:width,height:height)
         revision &+= 1;dirty=true;draw()
-    }
-    func present(_ surface:GuestFrameSurface,presentationID:UInt64=0){
-        traceSource=surface.traceID
-        PipelineTrace.record("renderer-receive",traceSource,["renderer":traceRenderer,"presentationID":presentationID])
-        self.presentationID=presentationID
-        guard surface.texture.device.registryID == device.registryID else{onError?("The graphics devices do not match.");return}
-        external=nil;nativeCache=false;pixels=Data();shared=surface
-        size=NSSize(width:surface.width,height:surface.height)
-        dirty=true;draw()
     }
     func present(_ frame:NativeDisplayFrame){
         traceSource=frame.traceID
         PipelineTrace.record("renderer-receive",traceSource,["renderer":traceRenderer])
         guard frame.texture.device.registryID == device.registryID else{onError?("The graphics devices do not match.");return}
-        external=frame;shared=nil;pixels=Data();size=NSSize(width:frame.texture.width,height:frame.texture.height)
+        external=frame;pixels=Data();size=NSSize(width:frame.texture.width,height:frame.texture.height)
         dirty=true;draw()
     }
-    func clear(){drawableRetry?.cancel();drawableRetry=nil;drawableFailures=0;external=nil;shared=nil;nativeCache=false;pixels=Data();size = .zero;texture=nil;dirty=false}
+    func clear(){drawableRetry?.cancel();drawableRetry=nil;drawableFailures=0;external=nil;nativeCache=false;pixels=Data();size = .zero;texture=nil;dirty=false}
     func draw(){
         // Acquisition and GPU work share one slot. New arrivals only replace
         // the latest source while nextDrawable waits away from the main actor.
-        guard dirty,!drawing,(shared != nil || external != nil || nativeCache || !pixels.isEmpty),size.width>0,size.height>0,
+        guard dirty,!drawing,(external != nil || nativeCache || !pixels.isEmpty),size.width>0,size.height>0,
               targetDrawableSize.width>0,targetDrawableSize.height>0 else{return}
         drawableRetry?.cancel();drawableRetry=nil
         if layer.contentsScale != targetScale {layer.contentsScale=targetScale}
@@ -189,31 +170,23 @@ final class WindowRenderer {
         defer{if !submitted {drawing=false}}
         // clear/resize/new frames can run during acquisition. Select the source
         // here, retaining only the image actually submitted to this GPU command.
-        guard dirty,(shared != nil || external != nil || nativeCache || !pixels.isEmpty),size.width>0,size.height>0,
+        guard dirty,(external != nil || nativeCache || !pixels.isEmpty),size.width>0,size.height>0,
               targetDrawableSize.width>0,targetDrawableSize.height>0 else{return}
         let width=Int(size.width),height=Int(size.height)
         let presentedID=presentationID,renderedScale=targetScale
         let drawableSize=CGSize(width:drawable.texture.width,height:drawable.texture.height)
         let lease=external
-        let frameSurface=shared
-        let privateSurface=frameSurface != nil && copySharedSurface
         let nativeSurface=lease != nil || nativeCache
-        let sourceKind=nativeSurface ? "native-surface":privateSurface ? "shared-buffer-private-copy":frameSurface != nil ? "shared-buffer":"cpu"
+        let sourceKind=nativeSurface ? "native-surface":"cpu"
         let sourceID=traceSource
         PipelineTrace.record("render-select",requestID,["sourceID":sourceID,"sourceKind":sourceKind,"width":width,"height":height,"drawableWidth":drawable.texture.width,"drawableHeight":drawable.texture.height])
-        let sampledTexture:any MTLTexture
-        if let frameSurface,!privateSurface {
-            sampledTexture=frameSurface.texture
-        }else{
-            let storage:MTLStorageMode=(nativeSurface || privateSurface) ? .private:.shared
-            if texture?.width != width || texture?.height != height || texture?.storageMode != storage {
-                let descriptor=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
-                descriptor.storageMode=storage;descriptor.usage = .shaderRead
-                texture=device.makeTexture(descriptor:descriptor);uploaded=0
-            }
-            guard let texture else{return}
-            sampledTexture=texture
+        let storage:MTLStorageMode=nativeSurface ? .private:.shared
+        if texture?.width != width || texture?.height != height || texture?.storageMode != storage {
+            let descriptor=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
+            descriptor.storageMode=storage;descriptor.usage = .shaderRead
+            texture=device.makeTexture(descriptor:descriptor);uploaded=0
         }
+        guard let sampledTexture=texture else{return}
         guard let command=queue.makeCommandBuffer() else{return}
         if let lease {
             // Keep an owned image for expose/resize. Holding the last producer
@@ -224,13 +197,7 @@ final class WindowRenderer {
                       sourceSize:MTLSize(width:width,height:height,depth:1),to:sampledTexture,destinationSlice:0,
                       destinationLevel:0,destinationOrigin:MTLOrigin(x:0,y:0,z:0))
             copy.endEncoding()
-        }else if let frameSurface,privateSurface {
-            guard let copy=command.makeBlitCommandEncoder() else{return}
-            copy.copy(from:frameSurface.texture,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
-                      sourceSize:MTLSize(width:width,height:height,depth:1),to:sampledTexture,destinationSlice:0,
-                      destinationLevel:0,destinationOrigin:MTLOrigin(x:0,y:0,z:0))
-            copy.endEncoding()
-        }else if frameSurface == nil && !nativeCache && uploaded != revision {
+        }else if !nativeCache && uploaded != revision {
             pixels.withUnsafeBytes {bytes in
                 sampledTexture.replace(region:MTLRegionMake2D(0,0,width,height),mipmapLevel:0,withBytes:bytes.baseAddress!,bytesPerRow:pixelStride)
             }
@@ -261,12 +228,11 @@ final class WindowRenderer {
             }
         }
         command.present(drawable)
-        command.addCompletedHandler { [weak self,lease,frameSurface] buffer in
+        command.addCompletedHandler { [weak self,lease] buffer in
             PipelineTrace.record("render-complete",requestID,["sourceID":sourceID,"gpuStart":buffer.gpuStartTime,"gpuEnd":buffer.gpuEndTime,"status":buffer.status.rawValue])
             // The producer image has been copied into our own texture and every
             // GPU read is complete. Do not wait for Metal to release this block.
             lease?.finishReading()
-            withExtendedLifetime(frameSurface){}
             let failed=buffer.status == .error
             let message=buffer.error?.localizedDescription
             FrameDelivery.main{[weak self] in

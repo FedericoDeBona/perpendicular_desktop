@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require the ARM64 guest with the Desktop Mode pointer and scale fixes."""
+"""Require the ARM64 guest with the desktop pointer and scale fixes."""
 
 import argparse
 from pathlib import Path
@@ -17,10 +17,12 @@ def main():
     except (OSError, struct.error) as error:
         parser.exit(1, f"Cannot inspect the Windows guest: {error}\n")
     if not arm64 or b"desktopCursorCompositorRefresh" not in data:
-        parser.exit(1, "Rebuild the ARM64 guest with scripts/build-guest.sh for the Desktop Mode pointer fix.\n")
+        parser.exit(1, "Rebuild the ARM64 guest with scripts/build-guest.sh for the desktop pointer fix.\n")
     if b"desktopScaleAfterModeset" not in data:
-        parser.exit(1, "Rebuild the ARM64 guest with scripts/build-guest.sh for the Desktop Mode scale fix.\n")
-    print("Desktop Mode pointer and scale fixes are present in the ARM64 guest.")
+        parser.exit(1, "Rebuild the ARM64 guest with scripts/build-guest.sh for the desktop scale fix.\n")
+    if b"desktopOnly" not in data:
+        parser.exit(1, "Rebuild the ARM64 guest with scripts/build-guest.sh for the desktop-only service.\n")
+    print("Desktop-only ARM64 guest: pointer and scale fixes verified.")
 
 
 if __name__ == "__main__":

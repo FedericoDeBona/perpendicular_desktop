@@ -33,6 +33,7 @@ struct MachineConfiguration: Codable {
     }
     /// Experimental protected layout: one accelerated desktop plus one DOD
     /// adapter per Mac display. Enabled only after installing the signed pair.
+    // Legacy key used to preserve the installed primary GPU identity.
     let mixedDisplays:Bool?
     var settings:MachineSettings {
         var result=MachineSettings(cpus:cpus,initialMemoryMiB:memoryMiB,automaticMemory:dynamicMemory != nil,
@@ -55,13 +56,12 @@ final class VirtualMachineController {
     private var tpm: Process?
     var onDesktopSize:((DesktopViewport)->Void)?
     var desktopClipboardBridge:GuestBridge?
-    var onDesktopInput:(()->Void)?
     var beforeDesktop:(()async throws->Void)?
     var desktopState:[String:Any] {desktop?.state ?? ["visible":false]}
     func acceptDesktopCursor(_ header:[String:Any]){desktop?.acceptCursor(header)}
     func desktopCursorConnectionChanged(){desktop?.cursorConnectionChanged()}
     func probeDesktopCursor(background:UInt32,reply:@escaping ([String:Any])->Void){
-        guard let desktop else{reply(["ok":false,"error":"Desktop Mode is closed."]);return}
+        guard let desktop else{reply(["ok":false,"error":"The Windows desktop is closed."]);return}
         desktop.probeCursorFrames(background:background,reply:reply)
     }
     private var desktop:DesktopWindow?
@@ -130,21 +130,6 @@ final class VirtualMachineController {
         }.value
     }
     var nativeGraphicsEnabled:Bool {configuration.graphics == "native3D" && configuration.recoveryDisplay != true}
-    private var desktopOnly:Bool {Bundle.main.object(forInfoDictionaryKey:"PerpendicularDesktopOnly") as? Bool == true}
-    // Desktop mode exposes only its primary output. Keep the existing PCI
-    // identity below so Windows continues using the installed 3D driver.
-    var mixedDisplaysEnabled:Bool {nativeGraphicsEnabled && configuration.mixedDisplays == true
-        && !desktopOnly}
-    var virtualDisplayEnabled:Bool {nativeGraphicsEnabled}
-    var desktopIsKey:Bool {desktop?.window.isKeyWindow == true}
-    var appDisplayBindings:AppDisplayBindings? {
-        guard mixedDisplaysEnabled,let launch=desktopLaunch(),
-              let data=try? Data(contentsOf:directory.appendingPathComponent("app-displays.json")),data.count<8192,
-              let value=try? JSONDecoder().decode(AppDisplayBindings.self,from:data),
-              value.machineID==configuration.id,value.pid==launch.pid else{return nil}
-        return value
-    }
-
     func applyingPendingSettings()async throws->VirtualMachineController {
         guard await observedState() == .stopped else{return self}
         guard let settings=try MachineSettingsStore.pending(in:directory,machineID:configuration.id) else{return self}
@@ -206,47 +191,8 @@ final class VirtualMachineController {
     private func prepareDesktopWindow() throws {
         guard desktop == nil else{return}
         desktop=try DesktopWindow(launch:{[weak self] in self?.desktopLaunch()},
-            frameKey:desktopOnly ? "DesktopModeFrame.\(configuration.id)":nil,
-            resized:{[weak self] viewport in self?.onDesktopSize?(viewport)},input:{[weak self] in self?.onDesktopInput?()})
-    }
-    /// Publish exact modes to the dedicated app consoles. The primary VNC
-    /// connection and its input stay bound to the reserved Windows desktop.
-    func prepareAppMonitorModes(_ modes:[AppMonitorMode]) async throws {
-        let changed=modes.filter(\.changed)
-        guard !changed.isEmpty else{return}
-        guard case .running(let pid)=await observedState() else {throw CocoaError(.executableRuntimeMismatch)}
-        let socket=controlSocket,id=configuration.id
-        try await Task.detached {
-            func value(_ operation:String,_ arguments:[String:Any]) throws -> Any {
-                try MachineControl.value(socket:socket,operation:operation,arguments:arguments,expectedUUID:id,expectedPID:pid)
-            }
-            let consoles=try value("qom-list",["path":"/backend"]) as? [[String:Any]] ?? []
-            for mode in changed {
-                guard (9...23).contains(mode.slot),(640...4096).contains(mode.width),(480...4096).contains(mode.height) else {
-                    throw CocoaError(.coderInvalidValue)
-                }
-                let device="/machine/peripheral/appdisplay\(mode.slot-9)"
-                var selected:String?
-                for console in consoles {
-                    guard let name=console["name"] as? String,name.hasPrefix("console[") else {continue}
-                    let path="/backend/"+name
-                    if try value("qom-get",["path":path,"property":"device"]) as? String == device {selected=path;break}
-                }
-                guard let path=selected else {throw CocoaError(.coderReadCorrupt)}
-                let target="\(mode.width)x\(mode.height)"
-                _=try value("qom-get",["path":path,"property":"perpendicular-mode"])
-                func publish(_ size:String) throws { _=try value("qom-set",["path":path,"property":"perpendicular-mode","value":size]) }
-                do {
-                    try publish(target);try await Task.sleep(for:.seconds(1))
-                    try publish("0x0");try await Task.sleep(for:.seconds(1))
-                    try publish(target);try await Task.sleep(for:.seconds(1))
-                }catch {
-                    // Reconnect before reporting a failed update; never leave
-                    // an admitted app display intentionally disconnected.
-                    try? publish(target);throw error
-                }
-            }
-        }.value
+            frameKey:"DesktopModeFrame.\(configuration.id)",
+            resized:{[weak self] viewport in self?.onDesktopSize?(viewport)})
     }
     func requestDesktopResolution(_ size:NSSize,reconnectDelay:TimeInterval=0.25){
         guard let launch=desktopLaunch() else{return}
@@ -266,71 +212,6 @@ final class VirtualMachineController {
     }
     func finishDesktopResolution(){displayRequest=nil;desktopResolutionPending=false;displayControl?.stop();displayControl=nil;desktop?.finishResolutionChange()}
     func closeDesktop(){finishDesktopResolution();desktop?.stop();desktop?.window.close();desktop=nil}
-    func closeForegroundApplication(notAfter:Double) async throws {
-        try await sendApplicationChord(["alt","f4"],notAfter:notAfter)
-    }
-    func cycleApplicationFocus(notAfter:Double) async throws {
-        try await sendApplicationChord(["alt","esc"],notAfter:notAfter)
-    }
-    func moveApplicationToNextDisplay(notAfter:Double) async throws {
-        try await sendApplicationChord(["meta_l","shift","right"],notAfter:notAfter)
-    }
-    func restoreDesktopApplication(notAfter:Double) async throws {
-        try await sendApplicationChord(["meta_l","down"],notAfter:notAfter)
-    }
-    func nudgeApplication(moveKey:String,direction:String,notAfter:Double) async throws {
-        guard moveKey.utf8.count==1,let key=moveKey.utf8.first,(97...122).contains(key),
-              ["up","down","left","right"].contains(direction) else{throw CocoaError(.coderInvalidValue)}
-        // Read the system-menu accelerator from this exact target's Windows
-        // menu instead of assuming an English installation. Each key has a
-        // bounded release; cancellation stops the sequence at a key boundary.
-        for keys in [["alt","spc"],[moveKey],[direction],["ret"]] {
-            try Task.checkCancellation()
-            try await sendApplicationChord(keys,notAfter:notAfter)
-            try await Task.sleep(for:.milliseconds(130))
-        }
-    }
-    func fitDesktopApplication(notAfter:Double) async throws {
-        try await sendApplicationChord(["meta_l","up"],notAfter:notAfter)
-    }
-    private func sendApplicationChord(_ keys:[String],notAfter:Double) async throws {
-        guard let launch=desktopLaunch() else{throw CocoaError(.executableRuntimeMismatch)}
-        let socket=controlSocket,id=configuration.id,pid=launch.pid
-        try await Task.detached {
-            // QEMU releases both device keys after the bounded hold, even if
-            // the frontend disappears. No process termination or token change.
-            _=try MachineControl.execute(socket:socket,operation:"send-key",
-                arguments:["keys":keys.map{["type":"qcode","data":$0]},"hold-time":100],
-                expectedUUID:id,expectedPID:pid,notAfter:notAfter)
-        }.value
-    }
-    func synchronizePrimaryDisplay(){
-        // The v0.4 native driver keeps the modes advertised at boot. Sending
-        // a new RFB preferred size while connected can select a smaller default
-        // instead of adding that mode. The native boot already seeds the raster.
-        guard !nativeGraphicsEnabled else{return}
-        guard virtualDisplayEnabled,let launch=desktopLaunch(),let host=HostDisplay.current().first else{return}
-        let size=host.guestPixelSize
-        let width=Int(size.width),height=Int(size.height)
-        let request=UUID();displayRequest=request;displayControl?.stop()
-        let client=DesktopConnection(path:launch.socket,receive:{_,_,_ in},layout:{[weak self] screen in
-            guard let self,self.displayRequest == request,screen.width == width,screen.height == height else{return}
-            self.displayRequest=nil;self.displayControl?.stop();self.displayControl=nil
-        },failed:{[weak self] _ in
-            guard let self,self.displayRequest == request else{return}
-            self.displayRequest=nil;self.displayControl?.stop();self.displayControl=nil
-        })
-        // Configure the monitor after the interactive guest is connected, not
-        // while firmware is choosing its boot framebuffer. Closing the recovery
-        // console must not control the Windows monitor geometry.
-        displayControl=client;client.requestPixels(false)
-        client.setScreens([DesktopScreen(id:0,x:0,y:0,width:width,height:height)]);client.start()
-        Task{@MainActor [weak self] in
-            try? await Task.sleep(for:.seconds(5))
-            guard let self,self.displayRequest == request else{return}
-            self.displayRequest=nil;self.displayControl?.stop();self.displayControl=nil
-        }
-    }
     var usesSMBFolders:Bool {desktopLaunch()?.fileSharing == "smb"}
     private func desktopLaunch()->DesktopLaunch?{
         guard let bytes=try? Data(contentsOf:directory.appendingPathComponent("desktop-launch.json")),bytes.count<8192,
@@ -354,18 +235,9 @@ final class VirtualMachineController {
         }
         let resources=runtime.deletingLastPathComponent().deletingLastPathComponent()
         let native=nativeGraphicsEnabled ? try NativeGraphics(root:resources.appendingPathComponent("Native3D")):nil
-        let hostDisplays=HostDisplay.current()
+        let primary=HostDisplay.primary
         if let native,configuration.dynamicMemory != nil,!native.supportsDynamicMemory {
             throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"This graphics runtime has not been qualified for dynamic RAM. Use the qualified Windows IoT memory runtime."])
-        }
-        if mixedDisplaysEnabled && (!nativeGraphicsEnabled || native?.supportsMixedDisplays != true) {
-            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"Il runtime non supporta la configurazione multischermo protetta."])
-        }
-        if mixedDisplaysEnabled && !(1...15).contains(hostDisplays.count) {
-            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"La configurazione multischermo richiede da uno a quindici schermi Mac rilevati."])
-        }
-        if mixedDisplaysEnabled && !MixedDisplayPlan.supported(hostDisplays) {
-            throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:"Gli schermi collegati non sono supportati dalla configurazione multischermo corrente."])
         }
         let session=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
         let displayDirectory=URL(fileURLWithPath:"/tmp/perpendicular-display-\(getuid())-\(session.prefix(8))")
@@ -421,38 +293,17 @@ final class VirtualMachineController {
             "-monitor", "none", "-serial", "file:\(directory.path)/serial.log", "-rtc", "base=localtime"
         ]
         if nativeGraphicsEnabled {
-            // First qualify the reference backend's single scanout. Additional
-            // monitor outputs require their own topology/capture integration.
-            // Retina window capture needs contiguous 16 MiB driver pools. The
-            // measured 256 MiB aperture fragmented below that size with two
-            // ordinary apps; use the next PCI BAR size for this local 3D path.
-            // Seamless uses the full display's mode envelope or reserves the
-            // primary for Desktop in the mixed topology below.
-            let fullDisplay=hostDisplays.first.map {
-                let scale=mixedDisplaysEnabled ? CGFloat(MixedDisplayPlan.rasterScale(hostDisplays)):$0.scale
-                return NSSize(width:$0.frame.width*scale,height:$0.frame.height*scale)
-            } ?? NSSize(width:1280,height:800)
-            // Mixed mode reserves this output for the Desktop window, without
-            // a Mac point mapping. Start at the ordinary Desktop window raster;
-            // the existing native resize path still sets its requested size.
-            let bootDisplay=mixedDisplaysEnabled ? NSSize(width:1920,height:1280):fullDisplay
+            let bootDisplay=primary.map {NSSize(width:$0.frame.width*$0.scale,height:$0.frame.height*$0.scale)}
+                ?? NSSize(width:1280,height:800)
             let scale=min(1,4096/bootDisplay.width,4096/bootDisplay.height,sqrt(8_388_608/(bootDisplay.width*bootDisplay.height)))
             let fallback=NSSize(width:max(640,(bootDisplay.width*scale).rounded()),height:max(480,(bootDisplay.height*scale).rounded()))
-            // Prepare the actual Desktop Mode window before launching QEMU so
+            // Prepare the actual desktop window before launching QEMU so
             // Windows sees its raster when it initializes the virtual monitor.
-            if desktopOnly {try? prepareDesktopWindow()}
+            try? prepareDesktopWindow()
             desktopBootMode=desktop?.viewport?.mode
             let initialDisplay=desktopBootMode ?? fallback
             let venus=native?.supportsVenus == true ? ",venus=on":""
             arguments += ["-device","virtio-ramfb-gl,id=display0,addr=0x8,disable-legacy=on,neptune=on\(venus),blob=on,hostmem=512M,max_outputs=1,xres=\(Int(initialDisplay.width)),yres=\(Int(initialDisplay.height))"]
-            if mixedDisplaysEnabled {
-                let appScale=MixedDisplayPlan.rasterScale(hostDisplays)
-                for (index,host) in hostDisplays.enumerated() {
-                    let size=NSSize(width:host.frame.width*CGFloat(appScale),height:host.frame.height*CGFloat(appScale))
-                    let slot=String(9+index,radix:16)
-                    arguments += ["-device","virtio-gpu-pci,id=appdisplay\(index),addr=0x\(slot),disable-legacy=on,max_outputs=1,xres=\(Int(size.width)),yres=\(Int(size.height))"]
-                }
-            }
         }else{arguments += ["-device","ramfb"]}
         if let memory=c.dynamicMemory {
             let index=arguments.firstIndex(of:"-m")!+1
@@ -461,9 +312,9 @@ final class VirtualMachineController {
                 "-object","memory-backend-ram,id=vmemram,size=\(memory.hotplugMiB)M",
                 "-device","virtio-mem-pci,id=vmem0,memdev=vmemram,requested-size=0,block-size=2M,dynamic-memslots=off"]
         }
-        var launchEnvironment=native?.environment(directory:displayDirectory,session:session,primary:HostDisplay.current().first(where:\.primary))
-        // Never inherit an experiment flag into an ordinary VM. The runtime
-        // changes the primary PCI identity only for this explicit configuration.
+        var launchEnvironment=native?.environment(directory:displayDirectory,session:session,primary:primary)
+        // Keep the PCI identity Windows already uses for its 3D driver.
+        // The VM attaches a single display device in either legacy configuration.
         if native != nil {launchEnvironment?["PERP_VIRTIO_MIXED_DISPLAYS"]=configuration.mixedDisplays == true ? "1":"0"}
         // The qualified runtime gates its small PCI window on both flags,
         // including with fixed RAM. Memory devices still follow dynamicMemory.
@@ -472,17 +323,10 @@ final class VirtualMachineController {
         }
         machine = try launch("qemu-system-aarch64",arguments,log:"qemu.log",executable:native?.executable,
             environment:launchEnvironment)
-        if mixedDisplaysEnabled {
-            let value=AppDisplayBindings(machineID:c.id,pid:machine!.processIdentifier,
-                displays:hostDisplays.enumerated().map{AppDisplayBinding(hostID:$0.element.stableID!,slot:9+$0.offset)})
-            let path=directory.appendingPathComponent("app-displays.json")
-            try JSONEncoder().encode(value).write(to:path,options:.atomic)
-            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path.path)
-        }
         let endpoint=nativeGraphicsEnabled ? NativeDisplayEndpoint(socketPath:displayDirectory.appendingPathComponent("native-display.sock").path,
             serverPID:machine!.processIdentifier,expectedUID:getuid(),sessionHi:UInt64(session.prefix(16),radix:16)!,sessionLo:UInt64(session.suffix(16),radix:16)!,epoch:1):nil
         let state=DesktopLaunch(machineID:c.id,pid:machine!.processIdentifier,socket:desktopSocket,native:endpoint,
-            wgcSocket:nativeGraphicsEnabled ? NativeWindowFrames.shared.socketPath:nil,fileSharing:"smb")
+            fileSharing:"smb")
         let launchFile=directory.appendingPathComponent("desktop-launch.json")
         try JSONEncoder().encode(state).write(to:launchFile,options:.atomic)
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:launchFile.path)
@@ -522,7 +366,7 @@ final class VirtualMachineController {
         process.executableURL=executable ?? runtime.appendingPathComponent(name)
         if let environment {
             var inherited=ProcessInfo.processInfo.environment
-            for name in ["PERP_PRIMARY_MONITOR_WIDTH_MM","PERP_PRIMARY_MONITOR_HEIGHT_MM","PERP_PRIMARY_MONITOR_ID"] {
+            for name in ["PERP_PRIMARY_MONITOR_WIDTH_MM","PERP_PRIMARY_MONITOR_HEIGHT_MM","PERP_PRIMARY_MONITOR_ID","PERP_WGC_EXPORT_SOCKET"] {
                 inherited.removeValue(forKey:name)
             }
             process.environment=inherited.merging(environment){_,new in new}

@@ -34,32 +34,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--socket", type=Path, default=Path.home() / "Library/Application Support/Perpendicular Memory IoT/Control/control.sock")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "memory_status", "display_info", "display_topology", "driver_info", "graphics_info", "geometry_snapshot", "application_status", "process_list", "pipeline_clock", "pipeline_trace_start", "pipeline_trace_stop"):
+    for name in ("status", "memory_status", "display_info", "display_topology", "driver_info", "graphics_info", "process_list", "pipeline_clock", "pipeline_trace_start", "pipeline_trace_stop"):
         commands.add_parser(name)
     cursor_probe = commands.add_parser("desktop_cursor_probe", help="Measure a solid-color region in incoming desktop frames for eight seconds.")
     cursor_probe.add_argument("background", help="Six hex digits for the test window background, without #.")
     terminate = commands.add_parser("process_terminate", help="Terminate one process using its exact identity from process_list.")
     terminate.add_argument("pid", type=int)
     terminate.add_argument("creation")
-    refresh = commands.add_parser("window_refresh", help="Request a fresh capture of one active native window, without closing its document.")
-    refresh.add_argument("window")
-    capture = commands.add_parser("window_image", help="Save one received window image before Mac presentation, in the private QA directory.")
-    capture.add_argument("window")
-    copy_mode = commands.add_parser("window_copy_mode", help="Compare direct linear sampling with a private GPU texture on one window.")
-    copy_mode.add_argument("window")
-    copy_mode.add_argument("--mode", choices=("direct", "private"), required=True)
-    presentation_mode = commands.add_parser("window_presentation_mode", help="Compare alpha compositing with an opaque main window.")
-    presentation_mode.add_argument("window")
-    presentation_mode.add_argument("--mode", choices=("alpha", "opaque"), required=True)
-    capture_source = commands.add_parser("window_capture_source", help="Compare window capture with a crop of its reserved Windows app display.")
-    capture_source.add_argument("window")
-    capture_source.add_argument("--mode", choices=("window", "monitor"), required=True)
-    transport = commands.add_parser("window_transport_check", help="Check three late GPU frames against their immutable export, without restarting capture.")
-    transport.add_argument("window")
-    geometry = commands.add_parser("window_geometry", help="Place one admitted main window for a bounded display comparison. Acceptance is not completion.")
-    geometry.add_argument("window")
-    for name in ("x", "y", "width", "height"):
-        geometry.add_argument(name, type=int)
     execute = commands.add_parser("execute", help="Run an executable as the connected Windows user, without elevation.")
     execute.add_argument("--timeout-seconds", type=int, default=15, choices=range(1, 61), metavar="1..60")
     execute.add_argument("executable", help="Absolute Windows executable path.")
@@ -68,12 +49,6 @@ def main():
     request = {"command": options.command}
     if options.command == "desktop_cursor_probe":
         request["background"] = options.background
-    if options.command in ("window_refresh", "window_image", "window_transport_check"):
-        request["window"] = options.window
-    if options.command == "window_geometry":
-        request.update(window=options.window, x=options.x, y=options.y, width=options.width, height=options.height)
-    if options.command in ("window_copy_mode", "window_presentation_mode", "window_capture_source"):
-        request.update(window=options.window, mode=options.mode)
     if options.command == "execute":
         arguments = options.args[1:] if options.args[:1] == ["--"] else options.args
         request.update(executable=options.executable, args=arguments, timeoutSeconds=options.timeout_seconds)

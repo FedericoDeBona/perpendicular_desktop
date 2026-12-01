@@ -10,7 +10,6 @@ struct NativeGraphics {
         manifest["hvf_dynamic_memory_version"] as? Int == 1 &&
         manifest["hvf_memory_quiesce_version"] as? Int == 1
     }
-    var supportsMixedDisplays:Bool {manifest["mixed_display_identity_version"] as? Int == 1}
     var supportsVenus:Bool {manifest["venus_version"] as? Int == 1}
 
 
@@ -49,7 +48,6 @@ struct NativeGraphics {
     func environment(directory:URL,session:String,primary:HostDisplay?=nil)->[String:String]{
         let libraries=root.appendingPathComponent("lib").path
         var values=["DYLD_LIBRARY_PATH":libraries,"DYLD_FALLBACK_LIBRARY_PATH":libraries,
-            "PERP_WGC_EXPORT_SOCKET":NativeWindowFrames.shared.socketPath,
             "NPT_BACKEND":"dxmt","ANGLE_DEFAULT_PLATFORM":"metal",
             "RENDER_SERVER_EXEC_PATH":root.appendingPathComponent("bin/virgl_render_server").path,
             "PERP_NEPTUNE_SCANOUT_BROKER":"1","PERP_NATIVE_DISPLAY_DIRECT":"1",
@@ -60,7 +58,7 @@ struct NativeGraphics {
         // geometry change does not imply that the guest refreshed its EDID.
         if let version=manifest["primary_monitor_metadata"] as? NSNumber,
            CFGetTypeID(version) != CFBooleanGetTypeID(),version.doubleValue == 1,
-           let primary,primary.primary,let width=primary.physicalWidthMM,
+           let primary,let width=primary.physicalWidthMM,
            let height=primary.physicalHeightMM,let identity=primary.stableID {
             values["PERP_PRIMARY_MONITOR_WIDTH_MM"]=String(width)
             values["PERP_PRIMARY_MONITOR_HEIGHT_MM"]=String(height)
@@ -88,6 +86,5 @@ struct DesktopLaunch:Codable {
     let pid:Int32
     let socket:String
     let native:NativeDisplayEndpoint?
-    let wgcSocket:String?
     var fileSharing:String? = nil
 }
