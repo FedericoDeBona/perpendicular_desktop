@@ -182,6 +182,16 @@
 "Quit" = "Esci da Perpendicular";
 "RAM all’avvio" = "RAM all’avvio";
 "RAM massima" = "RAM massima";
+"RAM in tempo reale" = "RAM in tempo reale";
+"In attesa dei dati sulla RAM…" = "In attesa dei dati sulla RAM…";
+"Misura RAM non disponibile." = "Misura RAM non disponibile.";
+"RAM effettiva della VM" = "RAM effettiva della VM";
+"RAM dinamica disattivata." = "RAM dinamica disattivata.";
+"RAM assegnata a Windows al netto del balloon." = "RAM assegnata a Windows al netto del balloon.";
+"Recuperabile dal Mac (balloon)" = "Recuperabile dal Mac (balloon)";
+"Memoria che macOS può recuperare quando serve." = "Memoria che macOS può recuperare quando serve.";
+"Restituita dall’avvio (hot-unplug)" = "Restituita dall’avvio (hot-unplug)";
+"Totale rilasciato con hot-unplug dall’avvio della VM." = "Totale rilasciato con hot-unplug dall’avvio della VM.";
 "RAM release is not verified." = "Rilascio della RAM non verificato.";
 "Reconnecting to Windows…" = "Riconnessione a Windows…";
 "Recovery Display" = "Schermo di recupero";

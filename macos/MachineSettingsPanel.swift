@@ -31,6 +31,7 @@ struct MachineSettingsPanel:View {
                 .pickerStyle(.segmented).labelsHidden().padding(.horizontal,28).padding(.vertical,18)
             ScrollView {
                 VStack(alignment:.leading,spacing:16){
+                    if page == .system {memoryOverview}
                     if (page == .system || page == .sharing) && !model.canEditVMSettings {
                         Label(L("Spegni Windows per modificare queste impostazioni."),systemImage:"lock")
                             .font(.system(size:12)).foregroundStyle(.secondary)
@@ -90,6 +91,35 @@ struct MachineSettingsPanel:View {
                 Button(L("Riprova collegamento")){model.prepareSharedFolders()}.disabled(!model.connected || model.folderIntegrationBusy).help(model.folderIntegrationStatus)
             }
         }
+    }
+    private var memoryOverview:some View {
+        card {
+            VStack(alignment:.leading,spacing:10) {
+                Text(L("RAM in tempo reale")).font(.headline)
+                switch model.vmMemoryOverview {
+                case .off:Text(L("Windows spento")).foregroundStyle(.secondary)
+                case .waiting:Text(L("In attesa dei dati sulla RAM…")).foregroundStyle(.secondary)
+                case .unavailable:Text(L("Misura RAM non disponibile.")).foregroundStyle(.secondary)
+                case .fixed(let assigned):
+                    memoryReading("RAM effettiva della VM",assigned)
+                    Text(L("RAM dinamica disattivata.")).font(.footnote).foregroundStyle(.secondary)
+                case .dynamic(let assigned,let reusable,let discarded):
+                    memoryReading("RAM effettiva della VM",assigned)
+                        .help(L("RAM assegnata a Windows al netto del balloon."))
+                    memoryReading("Recuperabile dal Mac (balloon)",reusable)
+                        .help(L("Memoria che macOS può recuperare quando serve."))
+                    memoryReading("Restituita dall’avvio (hot-unplug)",discarded)
+                        .help(L("Totale rilasciato con hot-unplug dall’avvio della VM."))
+                }
+            }.font(.system(size:13))
+        }
+    }
+    private func memoryReading(_ key:String,_ value:UInt64)->some View {
+        HStack {
+            Text(L(key))
+            Spacer()
+            Text("\(value.formatted()) MiB").monospacedDigit().foregroundStyle(.secondary)
+        }.accessibilityElement(children:.combine)
     }
     private func system(_ settings:MachineSettings)->some View {
         card {

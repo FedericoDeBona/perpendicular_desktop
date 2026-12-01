@@ -883,6 +883,8 @@ Prossimo passo: nel futuro lavoro sulle finestre, breve apertura/ripresa di Expl
 
 ### TODO-012 — RAM dinamica protetta
 
+**1 dicembre — letture della memoria in Sistema: FATTO nella main .111.** Verificati stato a VM spenta, aggiornamento dei MiB assegnati con pannello aperto e lettura hot-unplug durante il rilascio, corrispondente al contatore effettivo. Balloon recuperabile visibile e coerente col campione corrente. Clone non eseguito. [Misure](VERIFICATION.md#1-dicembre--letture-ram-in-tempo-reale-nelle-impostazioni)
+
 **1 dicembre — RAM da 2 a 8 GiB: FATTO per la gestione su domanda verificata nella main .110.** Avvio da 2048 MiB con primo incremento a 2176 MiB, 3968 MiB in primo piano, crescita e riduzione sullo stesso avvio con carico da 768 MiB integro. Desktop sempre aperto, focus variabile durante il ciclo. Clone non eseguito. Hot-unplug parziale e contabilizzazione HVF rimangono in SYS-003. [Misure](VERIFICATION.md#1-dicembre--ram-su-richiesta-con-desktop-aperto)
 
 **6 novembre — preservazione .84 verificata nella main.** Prima vista foreground in transizione7086MiB, poi11letture8192MiB/balloon0/reusable0/pendingfalse e modalitàCPUoriginale2ms. Ultimo campioneidle3328MiB netti, unplugfisico parziale/pendingtrue; status successivo3072MiB non prova un nuovo minimo stabile. ImplementazioneRAM .83 e configurazioni invariate, runtimequiesce/driverfirmati verificati; nessuna nuova riduzioneRAMfisica dichiarata. SYS-003 generale resta aperto. [Consegna e limiti](VERIFICATION.md#consegna-84-nellapp-principale-e-misura-finale).

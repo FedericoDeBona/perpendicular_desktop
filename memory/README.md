@@ -65,6 +65,12 @@ Durante una discordanza transitoria fra guest e device, il controller attende
 senza modificare le richieste in corso. Lo snapshot atomico RAM/base/balloon
 evita conteggi falsi durante l'unplug.
 
+**Impostazioni → Sistema** mostra la RAM effettivamente assegnata al guest al
+netto del balloon, i MiB che macOS può recuperare ora tramite balloon e il
+totale dei MiB restituiti con hot-unplug dall'avvio della VM. Il pannello usa
+le letture periodiche esistenti. La capacità massima si trova fra le impostazioni
+modificabili a VM spenta.
+
 La configurazione opzionale in machine.json è, ad esempio:
 
 ```json

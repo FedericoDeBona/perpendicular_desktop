@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+enum VMMemoryOverview:Equatable {
+    case off,waiting,unavailable
+    case fixed(assignedMiB:UInt64)
+    case dynamic(assignedMiB:UInt64,reusableMiB:UInt64,discardedMiB:UInt64)
+}
+
 @MainActor
 final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,ObservableObject {
     @Published private(set) var interfaceLanguage=InterfaceLanguage.selected
@@ -16,7 +22,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     @Published private(set) var settingsPending=false
     @Published private(set) var settingsNotice:String?
     @Published private(set) var settingsFailed=false
-    @Published private(set) var vmMemoryState:[String:Any]=[:]
+    @Published private(set) var vmMemoryOverview:VMMemoryOverview = .unavailable
     @Published private(set) var folderIntegrationStatus=L("Le cartelle saranno preparate quando Windows sarà collegato.")
     @Published private(set) var folderIntegrationBusy=false
     @Published private(set) var folderIntegrationFailed=false
@@ -323,6 +329,10 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private func acceptMachineState(_ state:MachineRuntimeState){
         let changed=machineState != state
         if changed {machineState=state}
+        let memory=readMemoryOverview(for:state)
+        let memoryChanged=vmMemoryOverview != memory
+        if memoryChanged {vmMemoryOverview=memory}
+        PipelineTrace.record("ui-state-poll","memory",["published":memoryChanged])
         if state == .stopped,changed {
             awaitingInitialGuest=false;guestContactEstablished=false
             bridge?.disconnect()
@@ -346,28 +356,36 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                        self.machineOperation == nil,!self.restarting {
                         self.acceptMachineState(state)
                         self.cpuController?.observe(pid:state.pid,eligible:self.connected && self.machine?.desktopState["visible"] as? Bool != true)
-                        let memory=state.pid != nil ? (self.memoryController?.state ?? [:]):[:]
-                        // Only these fields are displayed. Device counters and
-                        // the polling timestamp must not invalidate the entire
-                        // SwiftUI launcher while a Windows frame is arriving.
-                        let fields:Set<String>=["ready","actualMiB","guestAvailableMiB","pending","error"]
-                        let visible=memory.filter{fields.contains($0.key)}
-                        let prior=self.vmMemoryState.filter{fields.contains($0.key)}
-                        let changed = !NSDictionary(dictionary:prior).isEqual(to:visible)
-                        if changed {self.vmMemoryState=memory}
-                        PipelineTrace.record("ui-state-poll","memory",["published":changed])
                     }
                 }
                 do {try await Task.sleep(for:.seconds(2))}catch{return}
             }
         }
     }
+    private func readMemoryOverview(for state:MachineRuntimeState)->VMMemoryOverview {
+        switch state {
+        case .stopped:return .off
+        case .unreachable:return .unavailable
+        case .running:break
+        }
+        guard let machine else{return .unavailable}
+        guard machine.configuration.dynamicMemory != nil else {
+            return .fixed(assignedMiB:UInt64(machine.configuration.memoryMiB))
+        }
+        guard connected,let measured=memoryController?.state else{return .waiting}
+        if measured["error"] != nil {return .unavailable}
+        guard measured["ready"] as? Bool == true,
+              let assigned=measured["actualMiB"] as? UInt64,
+              let reusable=measured["reusableBytes"] as? UInt64,
+              let discarded=measured["discardedBytes"] as? UInt64 else{return .waiting}
+        return .dynamic(assignedMiB:assigned,reusableMiB:reusable/1_048_576,discardedMiB:discarded/1_048_576)
+    }
     private func configureMachineControllers(){
         machine.desktopHost=window
         cpuController=RuntimeCPUController(machine:machine)
         machine.beforeDesktop={ [weak cpuController] in try await cpuController?.requireInteractive() }
         network.configure(machine:machine,bridge:bridge,guestBusy:{[weak self] in self?.folderIntegrationBusy ?? true})
-        memoryController?.stop();memoryController=nil;vmMemoryState=[:]
+        memoryController?.stop();memoryController=nil;vmMemoryOverview = .waiting
         machine.desktopClipboardBridge=bridge
         machine.onDesktopSize={ [weak self] viewport in
             guard let self else{return}

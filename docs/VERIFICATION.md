@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 1 dicembre — Letture RAM in tempo reale nelle impostazioni
+
+- **Implementazione.** Sistema mostra RAM effettivamente assegnata al netto del balloon, memoria attualmente recuperabile da macOS e totale hot-unplug dall'avvio. Il pannello aggiorna le letture periodiche esistenti solo se cambiano i valori mostrati. Stati distinti per arresto, collegamento, errore e memoria fissa.
+- **Build e distribuzione.** Build .111, firma profonda, controlli dei componenti qualificati e cataloghi italiano/inglese superati. La VM risultava già spenta al momento dell'installazione. Bundle installato corrispondente alla build per frontend, plist, cataloghi e guest. Nell'app principale con Windows spento, Sistema indica «Windows spento» e presenta separatamente gli 8 GB configurati.
+- **Main .111 in esecuzione.** Runtime effettivo corrispondente in 451 file e 116 link. Servizio guest, Balloon e VioMem in esecuzione e conformi ai pin. Nel pannello aperto durante lo stesso avvio la RAM assegnata è passata da 3456 a 3840 MiB. Dopo un carico temporaneo di 512 MiB con dati riletti correttamente, il pannello mostra 4162 MiB effettivi, 0 MiB attualmente recuperabili tramite balloon e 62 MiB restituiti con hot-unplug. I valori corrispondono alla lettura del controller, inclusi i 65011712 byte cumulativi rimossi. Polling e policy RAM riusati. Windows lasciato acceso. Clone non eseguito.
+
 ## 1 dicembre — RAM su richiesta con desktop aperto
 
 - **Base .109.** Main con base 2048 MiB, 6144 MiB aggiungibili, minimo 1024 MiB in secondo piano e riserva 512 MiB. A Windows collegato, primo campione 2048 MiB effettivi e 362 MiB disponibili. Richiesti 8192 MiB e osservati 8192 MiB, poi 4438 MiB netti in secondo piano con 2560 MiB di balloon. Unplug fisico parziale e contatori di scarto avanzati. La lettura del footprint QEMU comprende altre risorse e i conteggi HVF già noti.

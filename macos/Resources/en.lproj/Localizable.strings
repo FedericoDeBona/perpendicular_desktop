@@ -182,6 +182,16 @@
 "Quit" = "Quit";
 "RAM all’avvio" = "Initial RAM";
 "RAM massima" = "Maximum RAM";
+"RAM in tempo reale" = "Live Memory";
+"In attesa dei dati sulla RAM…" = "Waiting for memory readings…";
+"Misura RAM non disponibile." = "Memory reading unavailable.";
+"RAM effettiva della VM" = "Effective VM Memory";
+"RAM dinamica disattivata." = "Dynamic memory is off.";
+"RAM assegnata a Windows al netto del balloon." = "Memory assigned to Windows after subtracting the balloon.";
+"Recuperabile dal Mac (balloon)" = "Reclaimable by Mac (balloon)";
+"Memoria che macOS può recuperare quando serve." = "Memory macOS can reclaim when needed.";
+"Restituita dall’avvio (hot-unplug)" = "Returned Since Boot (hot-unplug)";
+"Totale rilasciato con hot-unplug dall’avvio della VM." = "Total released through hot-unplug since the VM started.";
 "RAM release is not verified." = "RAM release is not verified.";
 "Reconnecting to Windows…" = "Reconnecting to Windows…";
 "Recovery Display" = "Recovery Display";
