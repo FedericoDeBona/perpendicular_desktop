@@ -360,7 +360,7 @@ Questo è l'elenco operativo delle attività. [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 
 **Stato: FATTO per Desktop-only.** Implementazione, build, distribuzione e verifica nell'app principale completate. Una sola uscita e launcher, apertura/riapertura, input, appunti, fullscreen, ritorno alla finestra e accesso diretto alle cartelle verificati. Clone non eseguito. GFX-004 resta aperto per l'episodio nero riprodotto e recuperato con arresto normale. Prossimo passo per l’avvio lento in TODO-009, mentre l’avviso cartelle resta FS-004. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
 
-**1 dicembre — finestra unica e localizzazione: IN CORSO.** Implementati la stessa finestra per avvio e desktop, i controlli in alto a destra nella barra del titolo e i cataloghi italiano/inglese. Prossimo passo: build firmata e prova nell'app principale della transizione con una sola finestra, dei controlli e delle due lingue. Clone non eseguito.
+**1 dicembre — finestra unica e localizzazione: FATTO nell'app principale .107.** Verificati la transizione da Avvia al desktop nella stessa finestra, l'unica voce in Finestra, le impostazioni e l'alimentazione nella barra del titolo. Italiano da macOS e lancio inglese provati, comprese le opzioni dello schermo. Clone non eseguito. L'uscita dall'app ha riprodotto SYS-001 durante la verifica preliminare. [Evidenze](VERIFICATION.md#1-dicembre--finestra-unica-e-interfaccia-in-italiano-e-inglese)
 
 ## Regole di aggiornamento e stati
 
