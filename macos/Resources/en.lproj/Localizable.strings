@@ -19,6 +19,7 @@
 "Apertura desktop Windows…" = "Opening the Windows desktop…";
 "Applica indirizzi" = "Apply Addresses";
 "Apri desktop Windows" = "Open Windows Desktop";
+"Apri" = "Open";
 "Apri desktop" = "Open Desktop";
 "Arresta Windows forzatamente…" = "Force Stop Windows…";
 "Arresta Windows" = "Stop Windows";
@@ -205,6 +206,8 @@
 "Solo gli indirizzi elencati passano attraverso Windows. La connessione Internet del Mac resta quella normale." = "Only the listed addresses go through Windows. Other Mac Internet traffic uses the normal connection.";
 "Spegni Windows per modificare queste impostazioni." = "Shut down Windows to change these settings.";
 "Spegni Windows" = "Shut Down Windows";
+"Spegni" = "Shut Down";
+"Forza spegnimento" = "Force Shut Down";
 "Spegnimento" = "Shutting Down";
 "Spento" = "Off";
 "Standard" = "Standard";

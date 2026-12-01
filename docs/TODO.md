@@ -364,6 +364,8 @@ Questo è l'elenco operativo delle attività. [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 
 **1 dicembre — impostazioni e icone della barra del titolo: FATTO nell'app principale .108.** Verificati visivamente i due controlli senza sfondo. Schermo assente dalle impostazioni e disponibile nel menu Perpendicular. Generali cambia lingua durante la sessione Windows e conserva la scelta al rilancio. Clone non eseguito. [Evidenze](VERIFICATION.md#1-dicembre--icone-senza-sfondo-e-lingua-in-generali)
 
+**1 dicembre — menu nella barra dei menu: FATTO nella .109.** Verificati in AppKit le tre voci Apri, Spegni e Forza spegnimento e il loro collegamento ai comandi. Nell'app principale, apertura del desktop e annullamento della conferma di arresto forzato verificati dai comandi condivisi. Clone non eseguito. [Evidenze](VERIFICATION.md#1-dicembre--tre-comandi-nel-menu-di-stato-mac)
+
 ## Regole di aggiornamento e stati
 
 Leggere questa lista a ogni ripresa dopo registro e piano. Aggiornarla quando cambia requisito, priorità, implementazione, verifica, distribuzione o blocco; nello stesso passaggio aggiornare il problema collegato e aggiungere le evidenze al diario. Non eliminare le voci concluse, non confondere una ricerca con una prova reale e non segnare come distribuito ciò che funziona soltanto in un clone.

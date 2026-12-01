@@ -193,10 +193,9 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         item.button?.setAccessibilityLabel("Perpendicular")
         item.button?.setAccessibilityIdentifier("perpendicular-menu-bar")
         let menu=NSMenu(title:"Perpendicular")
-        menu.addItem(menuCommand("Apri desktop Windows",#selector(showWindows),target:self))
-        menu.addItem(menuCommand("Mostra Perpendicular",#selector(showMainWindow),target:self))
-        menu.addItem(.separator())
-        menu.addItem(menuCommand("Spegni Windows",#selector(shutdownWindows),target:self))
+        menu.addItem(menuCommand("Apri",#selector(showWindows),target:self))
+        menu.addItem(menuCommand("Spegni",#selector(shutdownWindows),target:self))
+        menu.addItem(menuCommand("Forza spegnimento",#selector(forceStopWindows),target:self))
         item.menu=menu
         statusItem=item
     }

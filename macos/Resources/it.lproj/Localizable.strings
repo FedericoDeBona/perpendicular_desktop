@@ -19,6 +19,7 @@
 "Apertura desktop Windows…" = "Apertura desktop Windows…";
 "Applica indirizzi" = "Applica indirizzi";
 "Apri desktop Windows" = "Apri desktop Windows";
+"Apri" = "Apri";
 "Apri desktop" = "Apri desktop";
 "Arresta Windows forzatamente…" = "Arresta Windows forzatamente…";
 "Arresta Windows" = "Arresta Windows";
@@ -205,6 +206,8 @@
 "Solo gli indirizzi elencati passano attraverso Windows. La connessione Internet del Mac resta quella normale." = "Solo gli indirizzi elencati passano attraverso Windows. La connessione Internet del Mac resta quella normale.";
 "Spegni Windows per modificare queste impostazioni." = "Spegni Windows per modificare queste impostazioni.";
 "Spegni Windows" = "Spegni Windows";
+"Spegni" = "Spegni";
+"Forza spegnimento" = "Forza spegnimento";
 "Spegnimento" = "Spegnimento";
 "Spento" = "Spento";
 "Standard" = "Standard";

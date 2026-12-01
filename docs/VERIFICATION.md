@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 1 dicembre — Tre comandi nel menu di stato Mac
+
+- **Implementazione.** Il menu dell'icona Perpendicular nella barra dei menu contiene nell'ordine Apri, Spegni e Forza spegnimento. Le voci chiamano gli stessi metodi di apertura, arresto ordinario e arresto con conferma già usati nell'app.
+- **Build e controllo isolato.** Build .109, firma profonda, controlli dei componenti qualificati e test dello stato del launcher superati. La costruzione effettiva del menu AppKit in un processo di prova ha verificato numero, ordine, etichette italiane e inglesi e destinazione dei tre comandi. Lo strumento di controllo dell'interfaccia non espone l'icona di stato dell'app e la selezione delle app di sistema è scaduta. Canonica precedente e runtime effettivo allineati in 451 file e 116 link. Verificati anche servizio Windows e otto DLL grafiche installati.
+- **Installazione e verifica nell'app principale.** Dopo spegnimento normale autorizzato, bundle installato identico alla build firmata per frontend, plist, cataloghi e guest. Runtime effettivo .109 allineato in 451 file e 116 link. Dal menu principale dell'app, il comando Apri condiviso ha avviato il desktop a 2940×1782. Con Windows spento, i comandi condivisi di spegnimento erano disattivati. Con Windows acceso, il comando forzato ha aperto una conferma e Annulla ha lasciato lo stesso processo Windows collegato. Nessun arresto forzato eseguito. Windows lasciato acceso. Clone non eseguito.
+
 ## 1 dicembre — Icone senza sfondo e lingua in Generali
 
 - **Implementazione.** Due pulsanti senza bordo sulla barra del titolo nativa sostituiscono il gruppo con sfondo. Generali offre Sistema, Italiano ed English. La scelta si applica al launcher, alle impostazioni, al titolo della finestra e ai menu dell'app senza riavviare Windows. Le opzioni dello schermo sono accessibili dal menu Perpendicular.
