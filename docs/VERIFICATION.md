@@ -1,5 +1,12 @@
 # Diario delle verifiche
 
+## 1 dicembre — Icone senza sfondo e lingua in Generali
+
+- **Implementazione.** Due pulsanti senza bordo sulla barra del titolo nativa sostituiscono il gruppo con sfondo. Generali offre Sistema, Italiano ed English. La scelta si applica al launcher, alle impostazioni, al titolo della finestra e ai menu dell'app senza riavviare Windows. Le opzioni dello schermo sono accessibili dal menu Perpendicular.
+- **Build e distribuzione .108.** Corretto il tipo esplicito richiesto da Swift per la scelta dei cataloghi dopo il primo tentativo. Build completa, firma profonda, controlli dei componenti qualificati, cataloghi e test dello stato del launcher superati. Installazione nell'app principale dopo spegnimento ordinario. Frontend, plist, cataloghi e guest installati corrispondono alla build. Verificati 451 file e 116 link del runtime effettivo, servizio Windows e otto DLL grafiche.
+- **Verifica a Windows spento.** Controllo visivo delle due icone senza sfondo. L'ingranaggio mostra Generali, Sistema, Condivisione e Rete. English applicato immediatamente al launcher, alla barra, ai menu e al pannello. Dopo uscita dall'app a VM spenta, il rilancio ordinario mantiene English.
+- **Verifica con Windows acceso.** App e desktop nello stesso avvio ordinario. La vista accelerata mostra 2940×1782 a 200% su un solo monitor Windows. Provati English, Italiano e Sistema dal desktop. Titolo, icone, pannello e menu rispondono alla scelta, incluso il menu di alimentazione in inglese. Verificata la voce Schermo nel menu Perpendicular senza attivare il recupero. Stesso processo Windows prima e dopo il cambio lingua. Ripristinata la scelta iniziale Sistema e lasciato Windows acceso. Clone non eseguito.
+
 ## 1 dicembre — Finestra unica e interfaccia in italiano e inglese
 
 - **Implementazione.** La stessa finestra nativa ospita l'avvio e il desktop Windows. La barra del titolo contiene il pannello Impostazioni e il menu di alimentazione. Impostazioni include le opzioni dello schermo e la modalità di recupero. Menu, impostazioni, stato e messaggi Perpendicular provengono dai cataloghi italiano e inglese, inclusi i testi macOS per l'accesso alle cartelle.

@@ -335,6 +335,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     private var nativeActive=false
     private var timer:Timer?
     private var visible=false
+    private var desktopTitle=L("Desktop Windows")
     private var fullScreenTransition=false
     private var pendingResolution:NSSize?
     private var cursorLease:String?
@@ -469,7 +470,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
         if window.contentView !== surface {
             window.contentView=surface
             window.delegate=self
-            window.title=L("Desktop Windows")
+            window.title=desktopTitle
             window.backgroundColor = .black
         }
         if window.isMiniaturized {window.deminiaturize(nil)}
@@ -490,6 +491,10 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
         stop()
         if window.delegate === self {window.delegate=nil}
     }
+    func refreshTitle(){
+        desktopTitle=L("Desktop Windows")
+        if window.contentView === surface {window.title=desktopTitle}
+    }
     private func connect(){
         guard visible,desktop == nil || native == nil,let launch=launch() else{return}
         if desktop == nil {
@@ -498,7 +503,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                 guard let self,self.visible,self.connectionID == id,!self.nativeActive,self.pendingResolution == nil else{return}
                 self.surface.source=NSSize(width:width,height:height)
                 self.surface.renderer.present(pixels,width:width,height:height)
-                if self.window.title != L("Desktop Windows") {self.window.title=L("Desktop Windows")}
+                if self.window.title != self.desktopTitle {self.window.title=self.desktopTitle}
             },layout:{[weak self] screen in
                 guard let self,self.connectionID == id,!self.nativeActive else{return};self.surface.inputScreen=screen
             },failed:{[weak self] message in
@@ -525,7 +530,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
                 self.sampleCursorFrame(frame)
                 self.surface.renderer.present(frame)
                 if firstFrame {self.publishSize()}
-                if self.window.title != L("Desktop Windows") {self.window.title=L("Desktop Windows")}
+                if self.window.title != self.desktopTitle {self.window.title=self.desktopTitle}
             },failed:{[weak self] message in
                 guard let self,self.readerID == id else{return}
                 let wasNative=self.nativeActive

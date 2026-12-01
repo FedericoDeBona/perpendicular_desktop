@@ -212,6 +212,7 @@ final class VirtualMachineController {
     }
     func finishDesktopResolution(){displayRequest=nil;desktopResolutionPending=false;displayControl?.stop();displayControl=nil;desktop?.finishResolutionChange()}
     func closeDesktop(){finishDesktopResolution();desktop?.detach();desktop=nil}
+    func refreshDesktopTitle(){desktop?.refreshTitle()}
     var usesSMBFolders:Bool {desktopLaunch()?.fileSharing == "smb"}
     private func desktopLaunch()->DesktopLaunch?{
         guard let bytes=try? Data(contentsOf:directory.appendingPathComponent("desktop-launch.json")),bytes.count<8192,

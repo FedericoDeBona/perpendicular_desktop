@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,NSToolbarDelegate,ObservableObject {
+final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,ObservableObject {
+    @Published private(set) var interfaceLanguage=InterfaceLanguage.selected
     @Published private(set) var launcherAppearance=LauncherAppearance(rawValue:UserDefaults.standard.string(forKey:"LauncherAppearance") ?? "system") ?? .system
     @Published private(set) var status=L("In attesa di Windows…")
     @Published private(set) var displayStatus=L("In attesa dello schermo Windows…")
@@ -28,8 +29,9 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private var standby:NSHostingView<Launcher>!
     private var settingsButton:NSButton?
     private let settingsPopover=NSPopover()
-    private static let settingsItem=NSToolbarItem.Identifier("settings")
-    private static let powerItem=NSToolbarItem.Identifier("power")
+    private var localizedMenuItems:[(NSMenuItem,String)]=[]
+    private var localizedMenus:[(NSMenu,String)]=[]
+    private var titlebarButtons:[(NSButton,String)]=[]
     private var machine:VirtualMachineController!
     private var bridge:GuestBridge!
     private var memoryController:RuntimeMemoryController?
@@ -66,12 +68,8 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         window.contentMinSize=NSSize(width:520,height:380)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.acceptsMouseMovedEvents=true
-        let toolbar=NSToolbar(identifier:"PerpendicularControls")
-        toolbar.delegate=self
-        toolbar.displayMode = .iconOnly
-        window.toolbar=toolbar
-        window.toolbarStyle = .unifiedCompact
         self.window=window
+        addTitlebarControls(to:window)
         standby=NSHostingView(rootView:Launcher(model:self))
         standby.sizingOptions=[]
         showStandby()
@@ -131,34 +129,59 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                 try? FileHandle.standardError.write(contentsOf:Data(("Local control unavailable: "+error.localizedDescription+"\n").utf8))
             }
         }catch{status=error.localizedDescription;launcherNotice=L("Windows non può essere avviato. %@",error.localizedDescription)}
-        let main=NSMenu();let appItem=NSMenuItem();main.addItem(appItem)
-        let menu=NSMenu();appItem.submenu=menu
-        let launcherItem=NSMenuItem(title:L("Mostra Perpendicular"),action:#selector(showMainWindow),keyEquivalent:"l");launcherItem.target=self;menu.addItem(launcherItem)
-        let settings=NSMenuItem(title:L("Impostazioni…"),action:#selector(showSettings),keyEquivalent:",");settings.target=self;menu.addItem(settings)
-        let show=NSMenuItem(title:L("Apri desktop Windows"),action:#selector(showWindows),keyEquivalent:"d");show.target=self;menu.addItem(show)
-        let shutdown=NSMenuItem(title:L("Spegni Windows"),action:#selector(shutdownWindows),keyEquivalent:"");shutdown.target=self;menu.addItem(shutdown)
-        let force=NSMenuItem(title:L("Arresta Windows forzatamente…"),action:#selector(forceStopWindows),keyEquivalent:"");force.target=self;menu.addItem(force)
-        menu.addItem(.separator())
-        menu.addItem(withTitle:L("Nascondi Perpendicular"),action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
-        menu.addItem(withTitle:L("Quit"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
-        NSApp.mainMenu=main
+        installMenus()
         installMenuBarItem()
-        let editItem=NSMenuItem();main.addItem(editItem)
-        let edit=NSMenu(title:L("Edit"));editItem.submenu=edit
-        edit.addItem(withTitle:L("Cut"),action:#selector(NSText.cut(_:)),keyEquivalent:"x")
-        edit.addItem(withTitle:L("Copy"),action:#selector(NSText.copy(_:)),keyEquivalent:"c")
-        edit.addItem(withTitle:L("Paste"),action:#selector(NSText.paste(_:)),keyEquivalent:"v")
-        edit.addItem(withTitle:L("Select All"),action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
-        let windowItem=NSMenuItem();main.addItem(windowItem)
-        let windowMenu=NSMenu(title:L("Window"));windowItem.submenu=windowMenu;NSApp.windowsMenu=windowMenu
-        windowMenu.addItem(withTitle:L("Schermo intero"),action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"")
-        windowMenu.addItem(withTitle:L("Minimize"),action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
-        let close=NSMenuItem(title:L("Close"),action:#selector(closeCurrentWindow),keyEquivalent:"w");close.target=self;windowMenu.addItem(close)
         showMainWindow()
         startMachineObservation()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showMainWindow();return false}
+
+    private func menuCommand(_ key:String,_ action:Selector?,shortcut:String="",target:AnyObject?=nil)->NSMenuItem {
+        let item=NSMenuItem(title:L(key),action:action,keyEquivalent:shortcut)
+        item.target=target
+        localizedMenuItems.append((item,key))
+        return item
+    }
+    private func installMenus(){
+        let main=NSMenu()
+        let appItem=NSMenuItem()
+        let menu=NSMenu()
+        appItem.submenu=menu;main.addItem(appItem)
+        menu.addItem(menuCommand("Mostra Perpendicular",#selector(showMainWindow),shortcut:"l",target:self))
+        menu.addItem(menuCommand("Impostazioni…",#selector(showSettings),shortcut:",",target:self))
+        menu.addItem(menuCommand("Apri desktop Windows",#selector(showWindows),shortcut:"d",target:self))
+        let display=menuCommand("Display",nil)
+        let displayMenu=NSMenu()
+        display.submenu=displayMenu;menu.addItem(display)
+        for (profile,key) in [("standard","Standard"),("native3D","Experimental 3D")] {
+            let item=menuCommand(key,#selector(selectDisplay(_:)),target:self)
+            item.representedObject=profile
+            displayMenu.addItem(item)
+        }
+        displayMenu.addItem(.separator())
+        displayMenu.addItem(menuCommand("Recovery Display",#selector(toggleRecoveryDisplay),target:self))
+        menu.addItem(menuCommand("Spegni Windows",#selector(shutdownWindows),target:self))
+        menu.addItem(menuCommand("Arresta Windows forzatamente…",#selector(forceStopWindows),target:self))
+        menu.addItem(.separator())
+        menu.addItem(menuCommand("Nascondi Perpendicular",#selector(NSApplication.hide(_:)),shortcut:"h"))
+        menu.addItem(menuCommand("Quit",#selector(NSApplication.terminate(_:)),shortcut:"q"))
+        NSApp.mainMenu=main
+
+        let editItem=NSMenuItem();main.addItem(editItem)
+        let edit=NSMenu(title:L("Edit"));editItem.submenu=edit
+        localizedMenus.append((edit,"Edit"))
+        edit.addItem(menuCommand("Cut",#selector(NSText.cut(_:)),shortcut:"x"))
+        edit.addItem(menuCommand("Copy",#selector(NSText.copy(_:)),shortcut:"c"))
+        edit.addItem(menuCommand("Paste",#selector(NSText.paste(_:)),shortcut:"v"))
+        edit.addItem(menuCommand("Select All",#selector(NSText.selectAll(_:)),shortcut:"a"))
+        let windowItem=NSMenuItem();main.addItem(windowItem)
+        let windowMenu=NSMenu(title:L("Window"));windowItem.submenu=windowMenu;NSApp.windowsMenu=windowMenu
+        localizedMenus.append((windowMenu,"Window"))
+        windowMenu.addItem(menuCommand("Schermo intero",#selector(NSWindow.toggleFullScreen(_:))))
+        windowMenu.addItem(menuCommand("Minimize",#selector(NSWindow.performMiniaturize(_:)),shortcut:"m"))
+        windowMenu.addItem(menuCommand("Close",#selector(closeCurrentWindow),shortcut:"w",target:self))
+    }
     private func installMenuBarItem(){
         let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.autosaveName="PerpendicularStatusItem"
@@ -170,13 +193,10 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         item.button?.setAccessibilityLabel("Perpendicular")
         item.button?.setAccessibilityIdentifier("perpendicular-menu-bar")
         let menu=NSMenu(title:"Perpendicular")
-        let open=NSMenuItem(title:L("Apri desktop Windows"),action:#selector(showWindows),keyEquivalent:"")
-        open.target=self;menu.addItem(open)
-        let controls=NSMenuItem(title:L("Mostra Perpendicular"),action:#selector(showMainWindow),keyEquivalent:"")
-        controls.target=self;menu.addItem(controls)
+        menu.addItem(menuCommand("Apri desktop Windows",#selector(showWindows),target:self))
+        menu.addItem(menuCommand("Mostra Perpendicular",#selector(showMainWindow),target:self))
         menu.addItem(.separator())
-        let shutdown=NSMenuItem(title:L("Spegni Windows"),action:#selector(shutdownWindows),keyEquivalent:"")
-        shutdown.target=self;menu.addItem(shutdown)
+        menu.addItem(menuCommand("Spegni Windows",#selector(shutdownWindows),target:self))
         item.menu=menu
         statusItem=item
     }
@@ -196,29 +216,39 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             showWindows()
         }
     }
-    func toolbarAllowedItemIdentifiers(_ toolbar:NSToolbar)->[NSToolbarItem.Identifier] {
-        [.flexibleSpace,Self.settingsItem,Self.powerItem]
+    private func addTitlebarControls(to window:NSWindow){
+        let settings=titlebarButton(symbol:"gearshape",label:"Impostazioni",id:"window-settings",action:#selector(showSettings))
+        let power=titlebarButton(symbol:"power",label:"Alimentazione Windows",id:"window-power",action:#selector(showPowerMenu(_:)))
+        settingsButton=settings
+        let container=NSView(frame:NSRect(x:0,y:0,width:72,height:26))
+        let controls=NSStackView(views:[settings,power])
+        controls.orientation = .horizontal
+        controls.spacing=4
+        controls.translatesAutoresizingMaskIntoConstraints=false
+        container.addSubview(controls)
+        NSLayoutConstraint.activate([
+            controls.centerYAnchor.constraint(equalTo:container.centerYAnchor),
+            controls.trailingAnchor.constraint(equalTo:container.trailingAnchor,constant:-8)
+        ])
+        let accessory=NSTitlebarAccessoryViewController()
+        accessory.view=container
+        accessory.layoutAttribute = .right
+        window.addTitlebarAccessoryViewController(accessory)
     }
-    func toolbarDefaultItemIdentifiers(_ toolbar:NSToolbar)->[NSToolbarItem.Identifier] {
-        toolbarAllowedItemIdentifiers(toolbar)
-    }
-    func toolbar(_ toolbar:NSToolbar,itemForItemIdentifier id:NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag:Bool)->NSToolbarItem? {
-        guard id==Self.settingsItem || id==Self.powerItem else{return nil}
-        let settings=id==Self.settingsItem
-        let label=settings ? L("Impostazioni"):L("Alimentazione Windows")
-        let icon=NSImage(systemSymbolName:settings ? "gearshape":"power",accessibilityDescription:label)!
-        let action=settings ? #selector(showSettings):#selector(showPowerMenu(_:))
-        let button=NSButton(image:icon,target:self,action:action)
-        button.bezelStyle = .texturedRounded
-        button.toolTip=label
-        button.setAccessibilityLabel(label)
-        button.setAccessibilityIdentifier(settings ? "window-settings":"window-power")
-        let item=NSToolbarItem(itemIdentifier:id)
-        item.label=label
-        item.view=button
-        if settings {settingsButton=button}
-        return item
+    private func titlebarButton(symbol:String,label:String,id:String,action:Selector)->NSButton {
+        let title=L(label)
+        let icon=NSImage(systemSymbolName:symbol,accessibilityDescription:title)!
+        let image=icon.withSymbolConfiguration(.init(pointSize:16,weight:.regular)) ?? icon
+        let button=NSButton(image:image,target:self,action:action)
+        button.isBordered=false
+        button.setButtonType(.momentaryChange)
+        button.toolTip=title
+        button.setAccessibilityLabel(title)
+        button.setAccessibilityIdentifier(id)
+        button.widthAnchor.constraint(equalToConstant:28).isActive=true
+        button.heightAnchor.constraint(equalToConstant:26).isActive=true
+        titlebarButtons.append((button,label))
+        return button
     }
     @objc func showSettings(){
         raiseWindow()
@@ -255,6 +285,19 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     func applicationWillTerminate(_ notification:Notification){network.stop();machineStateTask?.cancel();memoryController?.stop();localControl?.stop();machine?.closeDesktop()}
     var desktopAvailable:Bool {machine != nil}
     var canStopWindows:Bool {machine != nil && machineState.pid != nil && machineOperation == nil && !restarting}
+    func setInterfaceLanguage(_ value:InterfaceLanguage){
+        guard value != interfaceLanguage else{return}
+        UserDefaults.standard.set(value.rawValue,forKey:InterfaceLanguage.preferenceKey)
+        interfaceLanguage=value
+        for (menu,key) in localizedMenus {menu.title=L(key)}
+        for (item,key) in localizedMenuItems {item.title=L(key)}
+        for (button,key) in titlebarButtons {
+            let label=L(key)
+            button.toolTip=label
+            button.setAccessibilityLabel(label)
+        }
+        machine?.refreshDesktopTitle()
+    }
     func setLauncherAppearance(_ value:LauncherAppearance){
         launcherAppearance=value
         UserDefaults.standard.set(value.rawValue,forKey:"LauncherAppearance")
@@ -573,22 +616,28 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             self?.localBridgeResponse(result,reply:reply)
         }
     }
-    var graphicsProfile:String? {machine?.configuration.graphics}
-    var recoveryDisplayEnabled:Bool {machine?.configuration.recoveryDisplay == true}
-    var canChangeDisplay:Bool {machine != nil && !restarting && machineOperation == nil}
-    func setRecoveryDisplay(_ enabled:Bool){
-        guard enabled != recoveryDisplayEnabled else{return}
-        restartDisplay(graphics:nil,recovery:enabled)
+    @objc private func toggleRecoveryDisplay(){
+        restartDisplay(graphics:nil,recovery:machine?.configuration.recoveryDisplay != true)
     }
-    func selectDisplay(_ profile:String){
-        guard graphicsProfile != profile || recoveryDisplayEnabled else{return}
+    @objc private func selectDisplay(_ sender:NSMenuItem){
+        guard let profile=sender.representedObject as? String,
+              machine?.configuration.graphics != profile || machine?.configuration.recoveryDisplay == true else{return}
         restartDisplay(graphics:profile,recovery:false)
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         if item.action == #selector(showWindows) {return canOpenDesktop}
         if item.action == #selector(forceStopWindows) || item.action == #selector(shutdownWindows) {return canStopWindows}
+        if item.action == #selector(selectDisplay(_:)) {
+            item.state=machine?.configuration.graphics == item.representedObject as? String && machine?.configuration.recoveryDisplay != true ? .on:.off
+            return canChangeDisplay
+        }
+        if item.action == #selector(toggleRecoveryDisplay) {
+            item.state=machine?.configuration.recoveryDisplay == true ? .on:.off
+            return canChangeDisplay
+        }
         return true
     }
+    private var canChangeDisplay:Bool {machine != nil && !restarting && machineOperation == nil}
     private func restartDisplay(graphics:String?,recovery:Bool){
         guard let previous=machine,canChangeDisplay else{return}
         restarting=true;status=L("Restarting Windows…")

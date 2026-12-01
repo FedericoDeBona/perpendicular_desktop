@@ -362,6 +362,8 @@ Questo è l'elenco operativo delle attività. [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 
 **1 dicembre — finestra unica e localizzazione: FATTO nell'app principale .107.** Verificati la transizione da Avvia al desktop nella stessa finestra, l'unica voce in Finestra, le impostazioni e l'alimentazione nella barra del titolo. Italiano da macOS e lancio inglese provati, comprese le opzioni dello schermo. Clone non eseguito. L'uscita dall'app ha riprodotto SYS-001 durante la verifica preliminare. [Evidenze](VERIFICATION.md#1-dicembre--finestra-unica-e-interfaccia-in-italiano-e-inglese)
 
+**1 dicembre — impostazioni e icone della barra del titolo: FATTO nell'app principale .108.** Verificati visivamente i due controlli senza sfondo. Schermo assente dalle impostazioni e disponibile nel menu Perpendicular. Generali cambia lingua durante la sessione Windows e conserva la scelta al rilancio. Clone non eseguito. [Evidenze](VERIFICATION.md#1-dicembre--icone-senza-sfondo-e-lingua-in-generali)
+
 ## Regole di aggiornamento e stati
 
 Leggere questa lista a ogni ripresa dopo registro e piano. Aggiornarla quando cambia requisito, priorità, implementazione, verifica, distribuzione o blocco; nello stesso passaggio aggiornare il problema collegato e aggiungere le evidenze al diario. Non eliminare le voci concluse, non confondere una ricerca con una prova reale e non segnare come distribuito ciò che funziona soltanto in un clone.

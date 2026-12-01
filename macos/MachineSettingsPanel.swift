@@ -6,7 +6,7 @@ struct MachineSettingsPanel:View {
     @State private var page=Page.general
     @State private var advanced=false
     private enum Page:String,CaseIterable,Identifiable {
-        case general="Generali",system="Sistema",display="Display",sharing="Condivisione",network="Rete"
+        case general="Generali",system="Sistema",sharing="Condivisione",network="Rete"
         var id:Self {self}
     }
     private func number(_ key:WritableKeyPath<MachineSettings,Int>)->Binding<Int>{
@@ -37,7 +37,6 @@ struct MachineSettingsPanel:View {
                     }
                     switch page {
                     case .general:general
-                    case .display:display
                     case .network:NetworkSettingsPanel(network:model.network)
                     case .sharing:if model.vmSettings != nil {sharing}else{unavailable}
                     case .system:if let settings=model.vmSettings {system(settings)}else{unavailable}
@@ -61,6 +60,14 @@ struct MachineSettingsPanel:View {
     private var general:some View {
         card {
             HStack {
+                Label(L("Lingua"),systemImage:"globe").font(.system(size:13,weight:.medium))
+                Spacer()
+                Picker(L("Lingua"),selection:Binding(get:{model.interfaceLanguage},set:model.setInterfaceLanguage)){
+                    ForEach(InterfaceLanguage.allCases){Text($0.title).tag($0)}
+                }.labelsHidden().pickerStyle(.segmented).frame(width:240)
+            }
+            Divider().padding(.vertical,14)
+            HStack {
                 Label(L("Tema"),systemImage:"circle.lefthalf.filled").font(.system(size:13,weight:.medium))
                 Spacer()
                 Picker(L("Tema"),selection:Binding(get:{model.launcherAppearance},set:model.setLauncherAppearance)){
@@ -82,23 +89,6 @@ struct MachineSettingsPanel:View {
             if model.folderIntegrationFailed {
                 Button(L("Riprova collegamento")){model.prepareSharedFolders()}.disabled(!model.connected || model.folderIntegrationBusy).help(model.folderIntegrationStatus)
             }
-        }
-    }
-    private var display:some View {
-        VStack(alignment:.leading,spacing:12){
-            card {
-                Picker(L("Display"),selection:Binding(get:{model.graphicsProfile ?? ""},set:model.selectDisplay)){
-                    if model.graphicsProfile != "standard",model.graphicsProfile != "native3D" {
-                        Text(L("Current configuration")).tag(model.graphicsProfile ?? "")
-                    }
-                    Text(L("Standard")).tag("standard")
-                    Text(L("Experimental 3D")).tag("native3D")
-                }
-                Divider().padding(.vertical,14)
-                Toggle(L("Recovery Display"),isOn:Binding(get:{model.recoveryDisplayEnabled},set:model.setRecoveryDisplay))
-                    .toggleStyle(.switch).controlSize(.mini)
-            }.disabled(!model.canChangeDisplay)
-            Text(L("Changing the display starts or restarts Windows.")).font(.footnote).foregroundStyle(.secondary)
         }
     }
     private func system(_ settings:MachineSettings)->some View {
