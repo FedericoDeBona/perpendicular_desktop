@@ -98,39 +98,41 @@ final class RuntimeMemoryController {
             let guestTotalConfirmed=totalDifference<=64*Self.MiB
             let usedIncludingBalloon=guest.total-guest.available
             let used=usedIncludingBalloon>inflated ? usedIncludingBalloon-inflated:0
-            let reserve=UInt64(config.reserveMiB)*Self.MiB
+            let visible=foreground()
+            let backgroundReserve=UInt64(config.reserveMiB)*Self.MiB
+            let reserve=visible ? 2*backgroundReserve:backgroundReserve
+            let minimum=visible ? base:UInt64(config.backgroundMiB)*Self.MiB
             let now=ProcessInfo.processInfo.systemUptime
             unplugProgress.observe(plugged:observed.plugged,requested:observed.requested,at:now)
-            if guest.available<reserve/2 {emergencyUntil=now+60}
-            let visible=foreground()
-            let active=visible || now<emergencyUntil || now-connectedAt<15 || !guestTotalConfirmed
-            let quantum=UInt64(128)*Self.MiB
-            let needed=min(capacity,((used+reserve+quantum-1)/quantum)*quantum)
-            var target=active ? capacity:max(UInt64(config.backgroundMiB)*Self.MiB,needed)
-            // Keep the gradual step near pressure, but return a larger measured
-            // surplus while idle. Needed/reserve and immediate restore are unchanged.
-            let releaseBudget=MemoryReleaseBudget.step(available:guest.available,reserve:reserve)
-            if target<observed.actual {target=max(target,observed.actual>releaseBudget ? observed.actual-releaseBudget:0)}
-            let wantedPlugged=target>base ? target-base:0
-            let targetBalloon=min(target,base+observed.plugged)
-            let restore=active || target>observed.actual
+            if guestTotalConfirmed,guest.available<reserve/2 {emergencyUntil=now+60}
+            let holdRelease=now<emergencyUntil || now-connectedAt<15
+            // A window needs headroom for new allocations, but visibility alone
+            // says nothing about demand. A guest/device mismatch can be transient
+            // during hotplug, so leave outstanding device requests intact then.
+            let target=guestTotalConfirmed ? MemoryReleaseBudget.target(actual:observed.actual,used:used,
+                available:guest.available,reserve:reserve,minimum:minimum,capacity:capacity,holdRelease:holdRelease):observed.actual
+            let wantedPlugged=guestTotalConfirmed ? (target>base ? target-base:0):observed.requested
+            let balloonTarget=min(target,physical)
+            let growing=target>observed.actual
             let unplugStalled=observed.plugged>wantedPlugged && unplugProgress.stalled(at:now)
             // Restore balloon ownership first. Shrink physical RAM before
             // inflating a balloon, so it cannot pin blocks pending removal.
             // A small background increase needs only the requested headroom.
             // Deflating the entire balloon here overshoots, then shrinks again.
-            let balloonTarget=active ? base+observed.plugged:targetBalloon
-            try await Task.detached {
-                if (restore || observed.plugged<=wantedPlugged || unplugStalled),balloonTarget != observed.actual {
-                    _=try MachineControl.execute(socket:socket,operation:"balloon",arguments:["value":balloonTarget],expectedUUID:id,expectedPID:pid)
-                }
-                if observed.requested != wantedPlugged {
-                    _=try MachineControl.execute(socket:socket,operation:"qom-set",arguments:["path":"/machine/peripheral/vmem0","property":"requested-size","value":wantedPlugged],expectedUUID:id,expectedPID:pid)
-                }
-            }.value
-            state=["enabled":true,"ready":true,"quiesceVerified":true,"foreground":active,"targetMiB":target/Self.MiB,
+            if guestTotalConfirmed {
+                try await Task.detached {
+                    if (growing || observed.plugged<=wantedPlugged || unplugStalled),balloonTarget != observed.actual {
+                        _=try MachineControl.execute(socket:socket,operation:"balloon",arguments:["value":balloonTarget],expectedUUID:id,expectedPID:pid)
+                    }
+                    if observed.requested != wantedPlugged {
+                        _=try MachineControl.execute(socket:socket,operation:"qom-set",arguments:["path":"/machine/peripheral/vmem0","property":"requested-size","value":wantedPlugged],expectedUUID:id,expectedPID:pid)
+                    }
+                }.value
+            }
+            state=["enabled":true,"ready":true,"quiesceVerified":true,"foreground":visible,"targetMiB":target/Self.MiB,
                 "viewForeground":visible,"updatedAt":Date().timeIntervalSince1970,
-                "releaseBudgetMiB":releaseBudget/Self.MiB,
+                "reserveMiB":reserve/Self.MiB,"releaseHeld":holdRelease || !guestTotalConfirmed,
+                "releaseBudgetMiB":MemoryReleaseBudget.step(available:guest.available,reserve:reserve)/Self.MiB,
                 "pressureGraceSeconds":max(0,Int(emergencyUntil-now)),
                 "actualMiB":observed.actual/Self.MiB,"pluggedMiB":observed.plugged/Self.MiB,
                 "requestedPluggedMiB":wantedPlugged/Self.MiB,"balloonMiB":inflated/Self.MiB,

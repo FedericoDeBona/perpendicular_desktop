@@ -55,11 +55,15 @@ non fanno parte di questo repository.
 
 
 Il comando guest `memory_status` usa GlobalMemoryStatusEx. Il controller Mac
-interroga guest e device ogni3 secondi: espansione immediata in primo piano,
-riserva guest, riduzione graduale128 MiB, prima unplug fisico e poi balloon
-quando pagine ancora occupate impediscono la rimozione. La disponibilità guest
-bassa sospende il restringimento per60 secondi. Non sospende né riavvia Windows.
-Lo snapshot atomico RAM/base/balloon evita conteggi falsi durante l'unplug.
+interroga guest e device ogni 3 secondi. Aggiunge memoria secondo l'uso Windows
+e una riserva, entro il massimo configurato. Con il desktop in primo piano usa
+una riserva doppia e la RAM iniziale come minimo. Riduce gradualmente di 128–512
+MiB anche in primo piano, prima con hot-unplug fisico e poi con il balloon
+quando blocchi occupati impediscono la rimozione. La disponibilità bassa
+ferma la riduzione per 60 secondi e permette comunque di aggiungere RAM.
+Durante una discordanza transitoria fra guest e device, il controller attende
+senza modificare le richieste in corso. Lo snapshot atomico RAM/base/balloon
+evita conteggi falsi durante l'unplug.
 
 La configurazione opzionale in machine.json è, ad esempio:
 
@@ -71,8 +75,9 @@ Sono campi da aggiungere alla configurazione completa privata; token e dischi
 non vanno copiati in Git. Il valore background è un minimo richiesto, non una
 promessa di footprint: Windows può trattenere blocchi pinned e il processo ha
 anche memoria del renderer/dispositivi. `pending` resta vero se la rimozione
-fisica non raggiunge il target. Alla riapertura il controller restituisce il
-balloon prima di richiedere tutta la RAM hotadded. Servono app e controller
+fisica non raggiunge il target. Per soddisfare un aumento di domanda, il
+controller restituisce prima la RAM del balloon fino al target e poi richiede
+la RAM aggiuntiva necessaria. Servono app e controller
 in esecuzione per la politica automatica; chiudere la sola finestra desktop
 mantiene entrambi attivi.
 

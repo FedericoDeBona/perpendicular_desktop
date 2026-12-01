@@ -697,6 +697,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### SYS-003 — RAM della VM non restituita al Mac a runtime
 
+**1 dicembre, configurazione 2→8 GiB.** Nella .109 il controller richiedeva 8192 MiB dal primo campione guest e in primo piano. Windows ha invece restituito RAM in secondo piano sulla stessa VM, scendendo a 4438 MiB netti con balloon attivo e hot-unplug parziale. Nella .110 distribuita il criterio è uso più riserva. Verificati 3968 MiB con desktop in primo piano, 4224 MiB sotto il carico di prova e poi 3704 MiB netti senza chiudere il desktop, con focus variabile e balloon di ripiego. La rimozione completa dei blocchi Windows occupati e il conteggio fisico unico rimangono aperti. [Misure](VERIFICATION.md#1-dicembre--ram-su-richiesta-con-desktop-aperto)
+
 **16 novembre, TODO-026:** assertion `!qemu_in_vcpu_thread()` in `perp_hvf_quiesce`, stack `perp_balloon_output_bh→aio_poll→blk_pwrite→pflash_write` durante reagentc/enable. Runtime0.2.86 effettivo già conforme29/29; nuovo caso reentrante distinto dal deadlock precedentemente corretto. Checkqcow2 offline senza riparazione PASS; riavvio, RAM temporaneamente mantenuta8192MiB e riparazione dei riferimentiBCD WinRE riusciti. RAM originale ripristinata e boot finale verificato. Nessun fixQEMU promosso; prossimo passo soltanto su richiesta: proteggere il percorsoBH reentrante e verificare lo stesso contestoEFI con sorgenti/ricetta/pin/gate. [Evidenze](VERIFICATION.md#16-novembre--disco-160gib-e-supporti-tia-v21-pronti).
 
 
