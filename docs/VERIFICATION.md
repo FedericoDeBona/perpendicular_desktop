@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 1 dicembre — Copia corrente di LinkManager ARM64 nel progetto
+
+- **Installazione Windows.** Letto in sola lettura il disco della VM principale spenta. I tre EXE e i quattro file del pacchetto in `C:\ProgramData\Perpendicular\LinkManagerArm64-20261028` coincidono con la v4. Anche `C:\Windows\System32\drivers\tap0901.sys` coincide con il driver TAP ARM64 9.27.0 fissato dalla ricetta. SHA-256 del Tray installato `96c4e545f2eb51634f3e0bb3a34ad9d9af43c52457e39f07bea5768f6837e42c`. Il Tray delle due copie sulla Scrivania aveva SHA-256 diversi. Perpendicular 0.2.104 contiene il relay in `Resources/Network` e Windows usa la propria installazione LinkManager.
+- **Copia nel progetto.** Trasferita la v4 dalla cartella QA a `.local/linkmanager-arm64/current`. Verificati dimensioni e SHA-256 dei nove file elencati nel manifesto, corrispondenza dei tre EXE con l'output della ricetta, pin dei quattro file TAP e corrispondenza dei due script con i sorgenti. Le copie v1 e v2 contenevano ciascuna solo i file generati elencati nei rispettivi manifesti e sono state spostate nel Cestino. Verificata l'esclusione della v4 da Git.
+- **Verifiche.** Controllo delle evidenze e tre test del preparatore superati. VM rimasta spenta, verifica nel clone e nuova prova di connessione non eseguite. [Ricetta versionata](../addons/linkmanager-arm64/CANDIDATE.md#preparazione-riproducibile).
+
 ## 30 novembre — Fattibilità LinkManager su macOS Apple Silicon
 
 - **Perimetro.** Studio offline di `LinkManager-ARM64-candidate-20261028-v2`, basata su LinkManager 11.9. Tutti gli otto file indicizzati coincidono con `candidate.json` per dimensioni e SHA-256. Gli header PE di `LinkManagerTray.exe`, `LinkManagerSvc.exe` e `tapmgr.exe` indicano x64 (`0x8664`), quelli di `tap0901.sys` e `devcon.exe` indicano ARM64 (`0xaa64`). `llvm-objdump --private-headers` conferma che il driver importa `NDIS.SYS`, `ntoskrnl.exe` e `HAL.dll`. Servizio e Tray importano SetupAPI, IP Helper e Win32. Il servizio importa anche le API di gestione dei servizi Windows. La verifica del dossier storico con `python3 addons/linkmanager-arm64/verify_evidence.py` è passata.
