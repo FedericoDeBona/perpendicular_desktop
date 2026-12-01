@@ -10,7 +10,7 @@ Installazione locale protetta: `C:\ProgramData\Perpendicular\LinkManagerArm64-20
 
 `driver-stage.ps1` è stato eseguito realmente in Windows PowerShell5.1 ARM64: parser/trust/installazione PASS. Apertura TAP e IOCTL GET_VERSION9.27.0, GET_MAC6byte, GET_MTU1500 PASS. Non provato SET_MEDIA_STATUS separatamente. `install-client.ps1` raccoglie la sequenza verificata di identità/nome scheda, servizio, collegamento e avvio limitato; **parser Windows PASS, intera invocazione dello script non ripetuta sulla sessione autenticata**. Nessuna disinstallazione/reinstallazione o prova clone eseguita. Registro e limiti in [VERIFICATION.md](../../docs/VERIFICATION.md#28-ottobre--linkmanager-installazione-protetta-e-portale-ready).
 
-La copia locale corrente v4 è in `.local/linkmanager-arm64/current` nella radice del progetto, esclusa da Git. I tre programmi e il pacchetto TAP corrispondono ai file installati nella VM principale. Le copie v1 e v2 della Scrivania sono state spostate nel Cestino. Il backup Windows della v3 è in `before-v4-reconnect`. [Verifica della copia corrente](../../docs/VERIFICATION.md#1-dicembre--copia-corrente-di-linkmanager-arm64-nel-progetto).
+La copia locale corrente v4 è in `addons/linkmanager-arm64/current` nella radice del progetto, esclusa da Git. I tre programmi e il pacchetto TAP corrispondono ai file installati nella VM principale. Le copie v1 e v2 della Scrivania sono state spostate nel Cestino. Il backup Windows della v3 è in `before-v4-reconnect`. [Verifica della copia corrente](../../docs/VERIFICATION.md#1-dicembre--copia-corrente-di-linkmanager-arm64-nel-progetto).
 
 ## Accesso dal Mac alla VPN Windows
 
@@ -46,7 +46,7 @@ python3 addons/linkmanager-arm64/prepare_candidate.py \
   --output /percorso/esterno/al/repository/nuova-candidata
 ```
 
-Generare il pacchetto in una directory nuova fuori dal repository. Dopo il controllo dei file con `candidate.json`, la copia locale da conservare può essere spostata in `.local/linkmanager-arm64/current`. Il download è manuale. `candidate.json` descrive input, output, offset, hash e limiti. Gli output generati e il pacchetto driver restano fuori Git. Distribuzione dei componenti Secomea modificati e obblighi GPL del driver richiedono una decisione separata.
+Generare il pacchetto in una directory nuova fuori dal repository. Dopo il controllo dei file con `candidate.json`, la copia locale da conservare può essere spostata in `addons/linkmanager-arm64/current`. Il download è manuale. `candidate.json` descrive input, output, offset, hash e limiti. Gli output generati e il pacchetto driver restano fuori Git. Distribuzione dei componenti Secomea modificati e obblighi GPL del driver richiedono una decisione separata.
 
 In un successivo contesto Windows ARM64 identificato e libero dal lavoro concorrente, la fase driver si usa da PowerShell7 ARM64 nativo, dapprima `./driver-stage.ps1 -Mode Inspect`. Install/Remove richiedono elevazione. Lo script e il manifesto devono rimanere insieme alla directory driver-arm64. Non avviare ancora gli EXE modificati come sostituti dell'installazione ordinaria.
 

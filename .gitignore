@@ -27,6 +27,7 @@ rustc-ice-*.txt
 .DS_Store
 .build/
 .local/
+/addons/linkmanager-arm64/current/
 .tools/
 *.app/
 *.qcow2
