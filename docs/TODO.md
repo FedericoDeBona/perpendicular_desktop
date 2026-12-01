@@ -358,7 +358,7 @@ Questo è l'elenco operativo delle attività. [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 
 **1 dicembre — requisito utente ATTIVO.** Perpendicular deve aprire esclusivamente il desktop Windows. Il launcher diventa il controllo di accesso, alimentazione e impostazioni della VM. Ritirare catalogo, finestre individuali, trasferimenti, uscite dedicate e componenti associati di macOS, Windows e build. Gli ID TODO-002/022/023 e i relativi esiti restano nel diario come storia. Conservare il disco della VM, le impostazioni, la condivisione delle cartelle, il relay VPN, la grafica del desktop e la possibilità di recupero.
 
-**Stato:** implementazione e build completate, distribuzione main in corso, clone non eseguito. Il launcher e il comando di avvio sono stati osservati nella main. Prossimo passo: servizio nuovo, una sola uscita, immagine/input, ridimensionamento e riapertura con la stessa sessione Windows. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
+**Stato: FATTO per Desktop-only.** Implementazione, build, distribuzione e verifica nell'app principale completate. Una sola uscita e launcher, apertura/riapertura, input, appunti, fullscreen, ritorno alla finestra e accesso diretto alle cartelle verificati. Clone non eseguito. GFX-004 resta aperto per l'episodio nero riprodotto e recuperato con arresto normale. Prossimo passo per l’avvio lento in TODO-009, mentre l’avviso cartelle resta FS-004. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
 
 ## Regole di aggiornamento e stati
 
@@ -828,6 +828,8 @@ Queste voci derivano dal registro corrente; non sono nuove promesse di funzional
 Prossimo passo: quando si affronta il singolo difetto, conservare un caso reale e correlare produzione/cattura, ownership, fence e rilascio. **Fatto quando:** lo stesso caso mostra contenuto completo e aggiornato e recupera le risorse senza riavviare tutta la VM; una breve sessione senza guasti non dimostra durata indefinita. Il limite screenshot GFX-008 si approfondisce solo se serve una cattura affidabile o compare un'anomalia realmente visibile.
 
 ### TODO-009 — Arresto, riavvio e recupero
+
+**1 dicembre — avvio intermittente lento segnalato di nuovo dall’utente.** Windows può richiedere circa cinque minuti e l’utente ha interrotto uno degli avvii. Il caso del 24 novembre resta il riferimento misurato. L’obiettivo Desktop-only ha raccolto tempi intermedi senza modificare hardware, RAM o servizi di avvio. Il prossimo campione lento deve distinguere preparazione dei servizi Mac, avvio Windows e disponibilità del desktop. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
 
 **24 novembre — episodio main .87 recuperato e verificato.** Desktop e menu Start utilizzabili sullo stesso avvio dopo circa cinque minuti e mezzo, con conferma dell’utente. Implementazione e distribuzione invariate, clone non eseguito. Affidabilità generale IN CORSO. Se il ritardo ricorre, confrontare il tempo fino a Start con le fasi dell’evento Windows 100. Il criterio resta un avvio utilizzabile verificato nella main dopo un eventuale intervento causale. Il timeout delle cartelle resta aperto in FS-004/TODO-003. [Evidenze](VERIFICATION.md#24-novembre--avvio-lento-di-windows-nella-vm-principale).
 

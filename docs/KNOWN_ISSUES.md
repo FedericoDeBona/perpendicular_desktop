@@ -383,6 +383,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### FS-004 — Collegamento directory a un volume non più presente
 
+- **1 dicembre, .105 Desktop.** Lettura diretta SMB riuscita su Scrivania, Documenti e Download. L’avviso automatico torna con gli stessi registri JSON rifiutati del 26 novembre. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
+
 - **26 novembre, .90 e .91:** avviso automatico ancora presente. Scrivania, Documenti e Download sono raggiungibili nella prova Windows, sia come cartelle personali sia come condivisioni SMB. I registri Windows di Download, Immagini, Musica e Video contengono byte nulli e il preparatore li rifiuta. Dati e registri conservati. Per recuperare l'automatismo serve una copia verificata dei registri di configurazione dello stesso profilo. [Diario](VERIFICATION.md#26-novembre--ricomparsa-del-puntatore-e-finestra-inattiva)
 
 - **26 novembre, .100:** dopo l'avvio l'avviso è ancora presente. Riprova collegamento raggiunge il preparatore e riproduce `Invalid JSON primitive` sui quattro registri già segnalati. [Diario](VERIFICATION.md#26-novembre--risoluzione-iniziale-e-scala-del-desktop)
@@ -564,6 +566,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 - **Evidenze:** [rapporto dettagliato](reports/2026-10-25-explorer-opening.md), [diario](VERIFICATION.md#25-ottobre--analisi-apertura-explorer-nel-desktop-vm).
 
 ### GFX-004 — Risorse grafiche indisponibili e recupero incompleto
+
+- **1 dicembre, .105 Desktop.** Un avvio ha lasciato la vista a 2560×1080 mentre Windows confermava 2940×1782 a 200%. Ricollegamento del solo frontend sullo stesso QEMU con risultato nero, `failed=true`, `active=false` e 191 frame pubblicati/riconosciuti. Allineamento host e guest verificato. Un arresto normale e nuovo avvio hanno recuperato scanout accelerato a 2940×1782 e input. Il recupero automatico resta aperto. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).
 
 - **17 novembre, main .87:** nero dopo cambio risoluzione dell’utente, guest ancora collegato eDISPLAY1 1920×1280 valido, vista nativa ferma2940×1846/resizefailed.492filehost effettivi conformi prima del caso; nessuna causa nuova dedotta. Riavvio richiesto esplicitamente ancheforzato: shutdownWindows /s /f terminaQEMU4768 senza killQEMU; nuovoavvio e verifica visiva PASS: desktop nativo1920×1280/guest collegato, tre share attive. Non chiude il recupero automatico. [Diario](VERIFICATION.md#17-novembre--schermo-nero-dopo-cambio-risoluzione-utente).
 
