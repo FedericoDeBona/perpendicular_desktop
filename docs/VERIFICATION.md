@@ -1,5 +1,12 @@
 # Diario delle verifiche
 
+## 2 dicembre — Avvio bloccato da un PID riutilizzato
+
+- **App principale .111.** La finestra mostrava «Stato sconosciuto» e rifiutava un secondo avvio. Il log dell'ultima VM terminava il 1 dicembre alle 17:45:28 con la chiusura del renderer. Il Mac si è riavviato il 2 dicembre alle 01:05:17. Il file PID del giorno precedente indicava 2512, riassegnato alle 01:07:37 a `CDsAndDvDsSettingsIntents`. La verifica `kill(pid, 0)` confermava quindi l'esistenza di un processo estraneo. Il socket QMP della VM era assente, nessun QEMU o TPM era in esecuzione e il disco risultava senza processi che lo tenessero aperto.
+- **Allineamento.** Firma profonda e cinque gate del bundle canonico superati. Frontend e servizio incluso identici alla build .111. La copia effettiva del runtime coincide con il bundle in 451 file e 116 link. Primo tentativo di confronto interrotto perché `hashlib.file_digest` era assente nel Python locale. Confronto ripetuto con SHA-256 compatibile.
+- **Recupero.** Archiviato il solo file PID obsoleto dopo le verifiche di cui sopra, senza inviare segnali a processi. Il launcher è passato a «Spento» e «Avvia Windows» ha avviato una nuova sessione sulla stessa VM. Desktop principale visibile a 2940×1782 con grafica nativa attiva e stato «Windows acceso e collegato». Il servizio guest Running coincide per SHA-256 con quello del bundle. Balloon e VioMem Running. Nessuna modifica al codice e nessuna prova nel clone.
+- **Arresto precedente.** Nel registro Windows l'evento User32 1074 indica `power off` da `winlogon.exe` alle 17:45:15 del 1 dicembre. Seguono EventLog 6006 alle 17:45:16 e Kernel-General 13 alle 17:45:22, coerenti con un arresto ordinario precedente al riavvio del Mac. La prima lettura del registro tramite bridge è fallita e la ripetizione con argomenti distinti ha restituito gli eventi. Il registro consultato non identifica chi abbia originato la richiesta né la causa del riavvio del Mac.
+
 ## 1 dicembre — Letture RAM in tempo reale nelle impostazioni
 
 - **Implementazione.** Sistema mostra RAM effettivamente assegnata al netto del balloon, memoria attualmente recuperabile da macOS e totale hot-unplug dall'avvio. Il pannello aggiorna le letture periodiche esistenti solo se cambiano i valori mostrati. Stati distinti per arresto, collegamento, errore e memoria fissa.

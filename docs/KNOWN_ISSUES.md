@@ -619,6 +619,11 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 - **Chiusura:** aggiornamento e riavvio eventualmente richiesto portano al display concordato; l’app non presenta come applicata una modalità non osservata.
 - **Evidenze:** [installazione e recupero](VERIFICATION.md#24-ottobre--gate-pronto-prima-delluso-e-frame-valido-al-resize), [avvio protetto della base corrente](VERIFICATION.md#25-ottobre--resize-con-driver-ufficiale-e-protezioni-ripristinate).
 
+### SYS-008 — Avvio bloccato da un PID QEMU riutilizzato da macOS
+
+- **2 dicembre, main .111 — recupero locale verificato, correzione ancora aperta.** Dopo il riavvio del Mac, il file del PID conservava il numero del QEMU del giorno precedente, ormai assegnato a un servizio macOS. La guardia di avvio ha mostrato «Stato sconosciuto» e ha impedito di avviare Windows. Archiviato il solo riferimento obsoleto dopo aver verificato che VM e TPM fossero spenti. [Evidenze](VERIFICATION.md#2-dicembre--avvio-bloccato-da-un-pid-riutilizzato)
+- **Criterio di chiusura:** l'app riconosce automaticamente il riferimento di un processo terminato anche dopo il riuso del PID. Deve continuare a bloccare un secondo avvio quando QEMU è realmente attivo e il canale di controllo non risponde. Correzione del codice, distribuzione e verifica nel clone ancora da fare.
+
 ### SYS-006 — Avvio Native3D con RAM fissa respinto dalla mappa PCI locale
 
 - **Stato:** CORRETTO nel perimetro locale verificato: avvio senza disco PASS e main0795218c avviata/collegata con4GiB fissi, nessun memory-device hotplug, desktop reale disponibile. Nessuna prova clone.
