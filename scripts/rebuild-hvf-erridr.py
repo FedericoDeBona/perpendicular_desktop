@@ -62,7 +62,25 @@ def main():
     receipt = json.loads(args.link_receipt.read_text())
     if receipt['qemu'] != digest(native / 'bin/qemu-system-aarch64'):
         raise ValueError('The link receipt belongs to another QEMU')
-    out.mkdir(parents=True)
+    hvf_source = original
+    old_object = 'libqemu-aarch64-softmmu.a.p/target_arm_hvf_hvf.c.o'
+    if 'sourceAfter' in receipt:
+        # A qualified local runtime can link an already patched HVF object.
+        # Use the exact source and compile command retained with that receipt.
+        hvf_source = args.link_receipt.resolve().parent / 'hvf.c'
+        if digest(hvf_source) != receipt['sourceAfter']:
+            raise ValueError('The retained HVF input differs from the link receipt')
+        compile_args = json.loads(hvf_source.with_name('compile-hvf.command.json').read_text())
+        old_object = compile_args[compile_args.index('-o') + 1]
+        source_argument = str(hvf_source)
+    else:
+        rows = json.loads((build / 'compile_commands.json').read_text())
+        row = next(row for row in rows if row['file'].endswith('target/arm/hvf/hvf.c'))
+        compile_args = shlex.split(row['command'])
+        source_argument = row['file']
+    if receipt['link'].count(old_object) != 1 or compile_args.count(source_argument) != 1:
+        raise ValueError('Unexpected HVF build graph in the link receipt')
+    out.mkdir(parents=True, mode=0o700)
 
     def run(command):
         result = subprocess.run(list(map(str, command)), cwd=build, capture_output=True, text=True)
@@ -95,13 +113,10 @@ def main():
     if sections(baseline) != sections(native / 'bin/qemu-system-aarch64'):
         raise ValueError('Baseline code/data differs; candidate not built')
     patched = out / 'hvf.c'
-    shutil.copy2(original, patched)
+    shutil.copy2(hvf_source, patched)
     patch = REPO / 'memory/qemu/hvf-erridr.patch'
     run(['patch', '--batch', '--forward', str(patched), str(patch)])
-    rows = json.loads((build / 'compile_commands.json').read_text())
-    row = next(row for row in rows if row['file'].endswith('target/arm/hvf/hvf.c'))
-    compile_args = shlex.split(row['command'])
-    compile_args[compile_args.index(row['file'])] = str(patched)
+    compile_args[compile_args.index(source_argument)] = str(patched)
     compile_args[1:1] = ['-I' + str(original.parent)]
     obj = out / 'hvf.c.o'
     for flag, value in (('-o', obj), ('-MF', out / 'hvf.c.o.d')):
@@ -109,9 +124,6 @@ def main():
             compile_args[compile_args.index(flag) + 1] = str(value)
     run(compile_args)
     link = list(receipt['link'])
-    old_object = 'libqemu-aarch64-softmmu.a.p/target_arm_hvf_hvf.c.o'
-    if link.count(old_object) != 1:
-        raise ValueError('Unexpected HVF link graph')
     link[link.index(old_object)] = str(obj)
     app = out / 'Perpendicular.app'
     shutil.copytree(reference, app, symlinks=True)
@@ -123,10 +135,10 @@ def main():
     manifest['hvf_erridr_el1_version'] = 1
     manifest['hvf_erridr_patch_sha256'] = digest(patch)
     (runtime / 'runtime.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    run(['codesign', '--force', '--sign', '-', app])
+    run(['python3', REPO / 'scripts/sign-macos.py', '--app', app])
     run(['codesign', '--verify', '--deep', '--strict', app])
-    (out / 'receipt.json').write_text(json.dumps(dict(sourceSHA=SOURCE_SHA, patchSHA=digest(patch),
-        baselineSections=sections(baseline), qemu=digest(target), compile=compile_args, link=link), indent=2))
+    (out / 'receipt.json').write_text(json.dumps(dict(sourceSHA=SOURCE_SHA, inputSourceSHA=digest(hvf_source),
+        patchSHA=digest(patch), baselineSections=sections(baseline), qemu=digest(target), compile=compile_args, link=link), indent=2))
     print(app)
 
 

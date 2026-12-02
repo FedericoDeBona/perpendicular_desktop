@@ -18,11 +18,6 @@ struct Launcher:View {
 
     var body:some View {
         let state=model.launcherWindowsStatus
-        let actionTitle=switch model.machineState {
-        case .stopped:L("Avvia Windows")
-        case .paused:L("Riprendi Windows")
-        default:L("Apri desktop")
-        }
         VStack(spacing:16){
             Image(nsImage:NSApp.applicationIconImage)
                 .resizable().interpolation(.high).frame(width:76,height:76)
@@ -31,12 +26,12 @@ struct Launcher:View {
             Label(state.title,systemImage:state.symbol)
                 .font(.subheadline).foregroundStyle(state.color)
                 .accessibilityIdentifier("launcher-windows-status")
-            if let message=model.launcherNotice ?? (state.kind == .off || state.kind == .connected ? nil:state.detail),!message.isEmpty {
+            if let message=model.launcherNotice ?? (state.kind == .off || state.kind == .connected ? nil:state.detail) {
                 Text(message).font(.callout).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).textSelection(.enabled)
             }
             Button(action:model.showWindows) {
-                Label(actionTitle,systemImage:"display")
+                Label(model.machineState == .stopped ? L("Avvia Windows"):L("Apri desktop"),systemImage:"display")
                     .font(.headline).frame(minWidth:180)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)

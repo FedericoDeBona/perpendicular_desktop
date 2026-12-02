@@ -22,6 +22,11 @@ per aggirare un rifiuto. La prima base adattata è QEMU10.0.12 UTM/M4, sorgente
 HVF SHA256 `f593768ea0fad5ad427b8ad62cc87f48fbc834ee1a3b29764d023ab14b1ac8d8`.
 La ricevuta deve riportare l'hash del QEMU canonico corrente.
 
+Per un runtime con la patch WFI già integrata, la ricetta riconosce la
+ricevuta con `sourceAfter` e riusa `hvf.c` e `compile-hvf.command.json`
+conservati nella stessa directory. Il digest della sorgente e il confronto
+delle sezioni del link di riferimento continuano a vincolare la candidata.
+
 ```
 python3 scripts/rebuild-hvf-erridr.py \
   --source /private/qemu/source --build /private/qemu/build \
@@ -43,7 +48,16 @@ log privati. Le dipendenze impacchettate devono rimanere quelle della base.
 Analizzare il dump kernel Windows del secondo guasto con un lettore di dump
 kernel adeguato, identificare modulo/stack e conservare i dati/protezioni.
 Un parser di minidump utente non è una misura valida di un dump kernel.
-Provare solo nel clone finché una finestra con testo non salvato sopravvive,
+
+Sul profilo principale .113, il 2 dicembre la stessa ricetta ha superato
+il relink e i gate, ma il ciclo S4 ha avviato di nuovo Windows da zero.
+KD ARM64 ha letto il nuovo minidump e lo stack `KeSaveStateForHibernate`
+con access violation. Il prossimo confronto deve localizzare la prima
+eccezione o lo stato CPU errato prima di ripetere il ciclo. Il diario
+conserva i dettagli e i limiti del campione.
+
+Qualificare il ciclo con un checkpoint offline e sulla VM autorizzata
+per la prova. Il criterio è una finestra con testo non salvato che sopravvive
 con medesimo processo/sessione, grafica e input utilizzabili. Poi integrare UI,
 chiusura automatica, stato persistente, compatibilità configurazione/runtime e
 verifica main. Bloccare modifiche hardware/configurazione durante stato salvato;

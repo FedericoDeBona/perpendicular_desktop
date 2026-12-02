@@ -3,15 +3,10 @@ import Darwin
 import AppKit
 
 enum MachineRuntimeState:Equatable,Sendable {
-    case stopped,running(Int32),paused(Int32),unreachable(Int32?)
+    case stopped,running(Int32),unreachable(Int32?)
     var pid:Int32? {
-        switch self {
-        case .stopped:return nil
-        case .running(let pid),.paused(let pid):return pid
-        case .unreachable(let pid):return pid
-        }
+        switch self {case .stopped:return nil;case .running(let pid):return pid;case .unreachable(let pid):return pid}
     }
-    var isPaused:Bool {if case .paused=self {return true};return false}
 }
 
 struct MachineConfiguration: Codable {
@@ -60,7 +55,6 @@ final class VirtualMachineController {
     private var machine: Process?
     private var tpm: Process?
     var onDesktopSize:((DesktopViewport)->Void)?
-    var shouldCloseDesktop:(()->Bool)?
     var desktopClipboardBridge:GuestBridge?
     var beforeDesktop:(()async throws->Void)?
     var desktopState:[String:Any] {desktop?.state ?? ["visible":false]}
@@ -122,12 +116,9 @@ final class VirtualMachineController {
                 return kill(pid,0)==0 || errno != ESRCH ? pid:nil
             }
             do {
-                guard let live else {
-                    _=try MachineControl.execute(socket:socket,operation:"query-uuid")
-                    return .unreachable(nil)
-                }
-                let reply=try MachineControl.execute(socket:socket,operation:"query-status",expectedUUID:id,expectedPID:live)
-                return reply["status"] as? String == "paused" ? .paused(live):.running(live)
+                let reply=try MachineControl.execute(socket:socket,operation:"query-uuid",expectedPID:live)
+                guard (reply["UUID"] as? String)?.lowercased()==id.lowercased(),let live else{return .unreachable(live)}
+                return .running(live)
             }catch {return live.map{.unreachable($0)} ?? .stopped}
         }.value
     }
@@ -180,42 +171,14 @@ final class VirtualMachineController {
         let state=await observedState()
         if state == .stopped{return}
         guard let pid=state.pid else{throw CocoaError(.executableRuntimeMismatch)}
-        if state.isPaused {try await setPaused(false,pid:pid)}
         let socket=controlSocket,id=configuration.id
         try await Task.detached {
             _=try MachineControl.execute(socket:socket,operation:"system_powerdown",expectedUUID:id,expectedPID:pid)
         }.value
     }
 
-    func pause() async throws -> MachineRuntimeState {
-        let state=await observedState()
-        switch state {
-        case .paused,.stopped:return state
-        case .unreachable:throw MachineSettings.failure(L("Lo stato di Windows non è verificabile."))
-        case .running(let pid):
-            await desktop?.prepareToPause()
-            do {
-                try await setPaused(true,pid:pid)
-                return .paused(pid)
-            }catch {
-                desktop?.cancelPause()
-                throw error
-            }
-        }
-    }
-
-    private func setPaused(_ paused:Bool,pid:Int32) async throws {
-        let socket=controlSocket,id=configuration.id
-        try await Task.detached {
-            _=try MachineControl.execute(socket:socket,operation:paused ? "stop":"cont",expectedUUID:id,expectedPID:pid)
-            let reply=try MachineControl.execute(socket:socket,operation:"query-status",expectedUUID:id,expectedPID:pid)
-            let confirmed=paused ? reply["status"] as? String == "paused":reply["running"] as? Bool == true
-            guard confirmed else{throw MachineSettings.failure(L("Windows non ha confermato il cambio di stato."))}
-        }.value
-    }
-
-    func showDesktop(resuming expectedPID:Int32?=nil) async throws {
-        try await start(resuming:expectedPID)
+    func showDesktop() async throws {
+        try await start()
         try await beforeDesktop?()
         guard desktopLaunch() != nil else {
             throw MachineSettings.failure(L("The Windows desktop is unavailable."))
@@ -229,7 +192,6 @@ final class VirtualMachineController {
         guard let desktopHost else {throw CocoaError(.executableRuntimeMismatch)}
         desktop=try DesktopWindow(window:desktopHost,launch:{[weak self] in self?.desktopLaunch()},
             frameKey:"DesktopModeFrame.\(configuration.id)",
-            shouldClose:{[weak self] in self?.shouldCloseDesktop?() ?? true},
             resized:{[weak self] viewport in self?.onDesktopSize?(viewport)})
     }
     func requestDesktopResolution(_ size:NSSize,reconnectDelay:TimeInterval=0.25){
@@ -260,14 +222,9 @@ final class VirtualMachineController {
         return launch
     }
 
-    func start(resuming expectedPID:Int32?=nil) async throws {
-        let current=await observedState()
-        if let expectedPID,current.pid != expectedPID {
-            throw MachineSettings.failure(L("La sessione Windows in pausa non è più disponibile."))
-        }
-        switch current {
+    func start() async throws {
+        switch await observedState() {
         case .running:return
-        case .paused(let pid):try await setPaused(false,pid:pid);return
         case .unreachable:throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Lo stato della VM non è verificabile. Non avvio una seconda istanza.")])
         case .stopped:break
         }

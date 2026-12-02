@@ -8,7 +8,7 @@ enum VMMemoryOverview:Equatable {
 }
 
 @MainActor
-final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,NSWindowDelegate,ObservableObject {
+final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation,ObservableObject {
     @Published private(set) var interfaceLanguage=InterfaceLanguage.selected
     @Published private(set) var launcherAppearance=LauncherAppearance(rawValue:UserDefaults.standard.string(forKey:"LauncherAppearance") ?? "system") ?? .system
     @Published private(set) var status=L("In attesa di Windows…")
@@ -30,6 +30,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
 
     private var machineStateTask:Task<Void,Never>?
     private var machineStateRevision=UUID()
+    private var terminationPending=false
     private var statusItem:NSStatusItem?
     private var window:NSWindow!
     private var standby:NSHostingView<Launcher>!
@@ -94,9 +95,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             bridge=try GuestBridge(port:machine.configuration.guestPort,token:machine.configuration.token)
             configureMachineControllers();loadVMSettings()
             bridge.onConnection={ [weak self] value in
-                guard let self else{return}
-                self.connected=value
-                if !self.machineState.isPaused {self.status=value ? L("Windows connected"):L("Reconnecting to Windows…")}
+                guard let self else{return};self.connected=value;self.status=value ? L("Windows connected"):L("Reconnecting to Windows…")
                 self.machine?.desktopCursorConnectionChanged()
                 if value {self.awaitingInitialGuest=false;self.guestContactEstablished=true}
                 if !value {
@@ -144,6 +143,47 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showMainWindow();return false}
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        guard let machine else{return .terminateNow}
+        if terminationPending {return .terminateLater}
+        guard machineOperation == nil,!restarting else{return .terminateCancel}
+        terminationPending=true
+        machineStateRevision=UUID();machineOperation = .quitting
+        Task{@MainActor in
+            let shouldQuit=await confirmWindowsShutdownForQuit(machine)
+            terminationPending=false;machineOperation=nil
+            sender.reply(toApplicationShouldTerminate:shouldQuit)
+        }
+        return .terminateLater
+    }
+
+    private func confirmWindowsShutdownForQuit(_ machine:VirtualMachineController) async -> Bool {
+        let state=await machine.observedState()
+        if state == .stopped {return true}
+        if case .running=state {
+            let alert=NSAlert()
+            alert.messageText=L("Spegnere Windows e uscire?")
+            alert.informativeText=L("Il salvataggio della sessione su disco non è ancora disponibile. Annulla per tenere aperta la sessione.")
+            alert.addButton(withTitle:L("Annulla"))
+            alert.addButton(withTitle:L("Spegni ed esci"))
+            guard alert.runModal() == .alertSecondButtonReturn else{return false}
+            machineOperation = .shutdown
+            do {
+                try await machine.shutdown()
+                let deadline=ContinuousClock.now.advanced(by:.seconds(45))
+                while ContinuousClock.now<deadline {
+                    if await machine.observedState() == .stopped {return true}
+                    try await Task.sleep(for:.milliseconds(250))
+                }
+            }catch {launcherNotice=error.localizedDescription}
+        }
+        acceptMachineState(await machine.observedState())
+        let alert=NSAlert()
+        alert.messageText=L("Impossibile uscire in sicurezza")
+        alert.informativeText=L("Lo spegnimento di Windows non è confermato. Controlla il desktop Windows.")
+        _=alert.runModal()
+        return false
+    }
 
     private func menuCommand(_ key:String,_ action:Selector?,shortcut:String="",target:AnyObject?=nil)->NSMenuItem {
         let item=NSMenuItem(title:L(key),action:action,keyEquivalent:shortcut)
@@ -173,7 +213,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         menu.addItem(menuCommand("Arresta Windows forzatamente…",#selector(forceStopWindows),target:self))
         menu.addItem(.separator())
         menu.addItem(menuCommand("Nascondi Perpendicular",#selector(NSApplication.hide(_:)),shortcut:"h"))
-        menu.addItem(menuCommand("Quit",#selector(closeApplication),shortcut:"q",target:self))
+        menu.addItem(menuCommand("Quit",#selector(NSApplication.terminate(_:)),shortcut:"q"))
         NSApp.mainMenu=main
 
         let editItem=NSMenuItem();main.addItem(editItem)
@@ -209,7 +249,6 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
     private func showStandby(){
         window.contentView=standby
-        window.delegate=self
         window.title="Perpendicular"
         window.backgroundColor = .windowBackgroundColor
     }
@@ -281,48 +320,14 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         menu.addItem(.separator())
         if machineState == .stopped {add(L("Avvia Windows"),#selector(showWindows))}
         else {
-            if machineState.isPaused {add(L("Riprendi Windows"),#selector(showWindows))}
-            else if case .running=machineState {add(L("Metti Windows in pausa e chiudi"),#selector(pauseWindowsAndClose))}
             add(L("Spegni Windows"),#selector(shutdownWindows))
             add(L("Arresta Windows forzatamente…"),#selector(forceStopWindows))
         }
         menu.popUp(positioning:nil,at:NSPoint(x:0,y:sender.bounds.maxY),in:sender)
     }
     @objc func closeCurrentWindow(){
-        if windowShouldClose(window) {window.close()}
-    }
-    func windowShouldClose(_ sender:NSWindow)->Bool {
-        guard machineOperation == nil,!restarting else{return false}
-        if machine == nil || machineState == .stopped || machineState.isPaused {return true}
-        pauseWindowsAndClose()
-        return false
-    }
-    @objc private func closeApplication(){
-        guard machineOperation == nil,!restarting else{return}
-        if machine == nil || machineState == .stopped {NSApp.terminate(self)}
-        else if machineState.isPaused {window.close()}
-        else {pauseWindowsAndClose()}
-    }
-    @objc private func pauseWindowsAndClose(){
-        guard let machine,machineOperation == nil,!restarting else{return}
-        machineStateRevision=UUID();machineOperation = .pausing;launcherNotice=nil
-        desktopResizeTask?.cancel()
-        settingsPopover.performClose(nil)
-        Task{@MainActor [weak self] in
-            guard let self else{return}
-            defer{self.machineOperation=nil}
-            do {
-                self.acceptMachineState(try await machine.pause())
-                self.window.close()
-            }catch {
-                self.acceptMachineState(await machine.observedState())
-                self.raiseWindow()
-                let alert=NSAlert()
-                alert.messageText=L("Impossibile mettere Windows in pausa")
-                alert.informativeText=error.localizedDescription
-                alert.beginSheetModal(for:self.window){_ in}
-            }
-        }
+        if NSApp.sendAction(NSSelectorFromString("closeDocument:"),to:nil,from:self){return}
+        window.performClose(nil)
     }
     func applicationWillTerminate(_ notification:Notification){network.stop();machineStateTask?.cancel();memoryController?.stop();localControl?.stop();machine?.closeDesktop()}
     var desktopAvailable:Bool {machine != nil}
@@ -347,12 +352,12 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     var canOpenDesktop:Bool {desktopAvailable && machineOperation == nil && !restarting}
     var launcherWindowsStatus:LauncherWindowsStatus {
         let running:Bool?
-        switch machineState {case .stopped:running=false;case .running,.paused:running=true;case .unreachable:running=nil}
+        switch machineState {case .stopped:running=false;case .running:running=true;case .unreachable:running=nil}
         let warning:(title:String,detail:String)?
         if let launcherNotice {warning=(L("Avviso"),launcherNotice)}
         else if folderIntegrationFailed {warning=(L("Cartelle non collegate"),folderIntegrationStatus)}
         else {warning=nil}
-        return .resolve(running:running,paused:machineState.isPaused,operation:machineOperation,restarting:restarting,connected:connected,
+        return .resolve(running:running,operation:machineOperation,restarting:restarting,connected:connected,
                         awaitingGuest:awaitingInitialGuest,contactEstablished:guestContactEstablished,warning:warning)
     }
     private var machineStateLabel:String {
@@ -360,12 +365,10 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         switch machineState {
         case .stopped:return L("Windows spento")
         case .running:return connected ? L("Windows acceso e collegato"):L("Windows acceso · collegamento in attesa")
-        case .paused:return L("Windows in pausa")
         case .unreachable:return L("Stato Windows non verificabile")
         }
     }
     private func acceptMachineState(_ state:MachineRuntimeState){
-        let wasPaused=machineState.isPaused
         let changed=machineState != state
         if changed {machineState=state}
         let memory=readMemoryOverview(for:state)
@@ -377,15 +380,11 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             bridge?.disconnect()
             machine?.closeDesktop();showStandby();status=L("Windows spento")
             launcherDisplays=[];displayStatus=L("Windows spento")
-        }else if state.isPaused,changed {
-            machine?.closeDesktop();showStandby();status=L("Windows in pausa")
         }else if case .running=state,!connected {
             if changed {displayStatus=L("In attesa dello schermo Windows…")}
             status=L("Windows acceso · collegamento in attesa")
-        }else if case .running=state,wasPaused {
-            status=L("Windows connected")
         }
-        if changed,state.pid != nil,!state.isPaused,window.isVisible,machineOperation == nil,!restarting,
+        if changed,state.pid != nil,window.isVisible,machineOperation == nil,!restarting,
            machine?.desktopState["visible"] as? Bool != true {showWindows()}
 
     }
@@ -398,8 +397,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                     if !Task.isCancelled,self.machine === machine,self.machineStateRevision == revision,
                        self.machineOperation == nil,!self.restarting {
                         self.acceptMachineState(state)
-                        self.cpuController?.observe(pid:state.isPaused ? nil:state.pid,
-                            eligible:self.connected && self.machine?.desktopState["visible"] as? Bool != true)
+                        self.cpuController?.observe(pid:state.pid,eligible:self.connected && self.machine?.desktopState["visible"] as? Bool != true)
                     }
                 }
                 do {try await Task.sleep(for:.seconds(2))}catch{return}
@@ -410,7 +408,6 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         switch state {
         case .stopped:return .off
         case .unreachable:return .unavailable
-        case .paused:return vmMemoryOverview
         case .running:break
         }
         guard let machine else{return .unavailable}
@@ -427,10 +424,6 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
     private func configureMachineControllers(){
         machine.desktopHost=window
-        machine.shouldCloseDesktop={ [weak self] in
-            guard let self else{return true}
-            return self.windowShouldClose(self.window)
-        }
         cpuController=RuntimeCPUController(machine:machine)
         machine.beforeDesktop={ [weak cpuController] in try await cpuController?.requireInteractive() }
         network.configure(machine:machine,bridge:bridge,guestBusy:{[weak self] in self?.folderIntegrationBusy ?? true})
@@ -541,29 +534,19 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
     @objc func showWindows(){
         guard machine != nil,machineOperation == nil,!restarting else{return}
-        let pausedPID=machineState.isPaused ? machineState.pid:nil
         desktopFailedTarget=nil;launcherNotice=nil
-        machineStateRevision=UUID()
-        switch machineState {
-        case .stopped:machineOperation = .starting
-        case .paused:machineOperation = .resuming
-        default:machineOperation = .opening
-        }
+        machineStateRevision=UUID();machineOperation=machineState == .stopped ? .starting:.opening
         Task{@MainActor [weak self] in
             guard let self else{return};defer{self.machineOperation=nil}
             do {
-                let machine=pausedPID == nil ? try await self.prepareMachineForStart():self.machine!
-                if pausedPID == nil,await machine.observedState() == .stopped {
+                let machine=try await self.prepareMachineForStart()
+                if await machine.observedState() == .stopped {
                     self.awaitingInitialGuest=true;self.guestContactEstablished=false
                 }
-                try await machine.showDesktop(resuming:pausedPID)
+                try await machine.showDesktop()
                 self.acceptMachineState(await machine.observedState())
             }
-            catch {
-                self.acceptMachineState(await self.machine.observedState())
-                self.launcherNotice=L("Non riesco ad aprire il desktop Windows. %@",error.localizedDescription)
-                self.raiseWindow()
-            }
+            catch {self.launcherNotice=L("Non riesco ad aprire il desktop Windows. %@",error.localizedDescription);self.raiseWindow()}
         }
     }
     @objc func shutdownWindows(){
@@ -610,7 +593,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         }
         if command == "status" {
             let running:Any
-            switch machineState {case .running,.paused:running=true;case .stopped:running=false;case .unreachable:running=NSNull()}
+            switch machineState {case .running:running=true;case .stopped:running=false;case .unreachable:running=NSNull()}
             let memoryState:[String:Any]=memoryController?.state ?? ["enabled":false]
             let sharedDownloads:[String:String]
             if let share=machine?.configuration.folderExports.first(where:{$0.kind == .downloads}) {sharedDownloads=["hostPath":share.hostPath]}
@@ -618,8 +601,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             let folderState:[String:Any]=["status":folderIntegrationStatus,"failed":folderIntegrationFailed,
                 "active":machine?.configuration.folderExports.map{["id":$0.kind.rawValue,"hostPath":$0.hostPath]} ?? [],
                 "selected":vmSettings?.enabledSharedFolders.map(\.rawValue) ?? []]
-            localResponse(["ok":true,"result":["connected":connected && !machineState.isPaused,"machineRunning":running,
-                "machinePaused":machineState.isPaused,
+            localResponse(["ok":true,"result":["connected":connected,"machineRunning":running,
                 "machineState":machineStateLabel,"machineOperation":machineOperation?.title as Any? ?? NSNull(),
                 "status":status,"displayStatus":displayStatus,"displaySetupComplete":launcherDisplays.count==1,
                 "memory":memoryState,"cpuIdle":cpuController?.state ?? [:],
@@ -630,7 +612,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                 "desktop":machine?.desktopState ?? [:],"desktopResize":desktopResizeReport,
                 "lastCommandRTTMilliseconds":bridge?.lastRoundTripMilliseconds ?? 0]],reply:reply);return
         }
-        guard connected,!machineState.isPaused,let bridge else {
+        guard connected,let bridge else {
             localResponse(["ok":false,"error":"Windows is not connected."],reply:reply);return
         }
         if command == "pipeline_trace_start" {
@@ -702,11 +684,6 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         restartDisplay(graphics:profile,recovery:false)
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
-        if item.action == #selector(closeApplication) {
-            item.title=L(machine == nil || machineState == .stopped ? "Quit":"Metti Windows in pausa e chiudi")
-            return machineOperation == nil && !restarting
-        }
-        if item.action == #selector(pauseWindowsAndClose) {return machineOperation == nil && !restarting}
         if item.action == #selector(showWindows) {return canOpenDesktop}
         if item.action == #selector(forceStopWindows) || item.action == #selector(shutdownWindows) {return canStopWindows}
         if item.action == #selector(selectDisplay(_:)) {
@@ -761,7 +738,6 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
     private var desktopCanResize:Bool {
         connected && displayConfigurable
-            && machineOperation != .pausing && !machineState.isPaused
             && desktopResizeRequest == nil && desktopReadRequest == nil
             && machine?.desktopState["fullScreenTransition"] as? Bool != true
             && machine?.desktopState["visible"] as? Bool == true
