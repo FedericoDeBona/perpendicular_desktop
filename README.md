@@ -1,6 +1,8 @@
 # Perpendicular Desktop
 
-Perpendicular apre il desktop di Windows 11 ARM64 in un'unica finestra sul Mac. A Windows spento, premi **Avvia Windows** al centro. La stessa finestra mostra il desktop quando è pronto. In alto a destra, l'ingranaggio apre le impostazioni e il pulsante di alimentazione permette di spegnere Windows. Chiudendo la finestra, Windows continua a funzionare in background.
+Perpendicular apre il desktop di Windows 11 ARM64 in un'unica finestra sul Mac. A Windows spento, premi **Avvia Windows** al centro. La stessa finestra mostra il desktop quando è pronto. In alto a destra, l'ingranaggio apre le impostazioni e il pulsante di alimentazione permette di spegnere Windows.
+
+Chiudi la finestra o premi **⌘Q** con Windows in esecuzione per mettere in pausa la sessione. Riapri Perpendicular per riprendere le stesse finestre. La sessione resta nella RAM del Mac e termina se il Mac viene riavviato. Per un arresto completo usa **Spegni Windows**.
 
 Avvia le app dal menu Start di Windows. Puoi ridimensionare la finestra, spostarla su un altro monitor Mac o usarla a schermo intero. Le preferenze di processori e RAM, le cartelle condivise e il relay VPN si gestiscono da Impostazioni. In **Impostazioni → Generali → Lingua**, scegli Italiano, English o Sistema per seguire macOS. Le opzioni di compatibilità e recupero sono nel menu Perpendicular → Schermo.
 

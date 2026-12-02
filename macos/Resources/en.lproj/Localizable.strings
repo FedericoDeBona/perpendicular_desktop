@@ -295,3 +295,13 @@
 "Windows è in esecuzione; attendo il collegamento iniziale." = "Windows is running. Waiting for the first connection.";
 "Windows è occupato. Riprova tra qualche secondo." = "Windows is busy. Try again in a few seconds.";
 "Windows è spento." = "Windows is off.";
+"Impossibile mettere Windows in pausa" = "Couldn’t pause Windows";
+"La sessione resta in memoria su questo Mac." = "The session stays in memory on this Mac.";
+"La sessione Windows in pausa non è più disponibile." = "The paused Windows session is no longer available.";
+"Lo stato di Windows non è verificabile." = "The Windows state could not be verified.";
+"Metti Windows in pausa e chiudi" = "Pause Windows and Close";
+"Riprendi Windows" = "Resume Windows";
+"Ripresa di Windows…" = "Resuming Windows…";
+"Sospensione di Windows…" = "Pausing Windows…";
+"Windows in pausa" = "Windows Paused";
+"Windows non ha confermato il cambio di stato." = "Windows did not confirm the requested state.";

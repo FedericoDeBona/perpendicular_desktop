@@ -263,11 +263,17 @@ private final class DesktopSurface:NSView {
     }
     override func performKeyEquivalent(with event:NSEvent)->Bool{
         guard window?.isKeyWindow == true,window?.firstResponder === self,event.modifierFlags.contains(.command) else{return false}
+        if isWindowCloseShortcut(event) {return false}
         if [4,46,48,49,50,43].contains(event.keyCode) || (event.keyCode == 3 && event.modifierFlags.contains(.control)){return false}
         keyDown(with:event);return true
     }
+    private func isWindowCloseShortcut(_ event:NSEvent)->Bool {
+        let modifiers=event.modifierFlags.intersection([.command,.shift,.option,.control])
+        let key=event.charactersIgnoringModifiers?.lowercased()
+        return modifiers == .command && (key == "q" || key == "w")
+    }
     override func keyDown(with event:NSEvent){
-        guard inputAvailable,!clipboardBusy else{return}
+        guard inputAvailable,!clipboardBusy,!isWindowCloseShortcut(event) else{return}
         let flags=event.modifierFlags,shift:[UInt32]=flags.contains(.shift) ? [0xffe1]:[]
         if flags.contains(.command),!flags.contains(.control),!flags.contains(.option){
             consumed.insert(event.keyCode)
@@ -275,7 +281,6 @@ private final class DesktopSurface:NSView {
             case 8:if !event.isARepeat {copy(nil)};return
             case 7:if !event.isARepeat {cut(nil)};return
             case 9:if !event.isARepeat {paste(nil)};return
-            case 12:if !event.isARepeat {chord([0xffe9,0xffc1])};return
             case 6 where flags.contains(.shift):chord([0xffe3,0x79]);return
             case 123:chord(shift+[0xff50]);return
             case 124:chord(shift+[0xff57]);return
@@ -338,6 +343,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     private var desktopTitle=L("Desktop Windows")
     private var fullScreenTransition=false
     private var pendingResolution:NSSize?
+    private var pausing=false
     private var cursorLease:String?
     private var cursorName:String?
     private var cursorLastReply=0.0
@@ -347,10 +353,13 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
     private var lastNativeReceiveSeconds=0.0
     private var lastPresentationSeconds=0.0
     private let resized:(DesktopViewport)->Void
+    private let shouldClose:()->Bool
 
     var state:[String:Any] {["visible":visible,"fullScreen":window.styleMask.contains(.fullScreen),"fullScreenTransition":fullScreenTransition,"resolutionPending":pendingResolution != nil,"viewWidth":Int(surface.bounds.width),"viewHeight":Int(surface.bounds.height),"backingScale":window.backingScaleFactor,"nativeActive":nativeActive,"width":Int(surface.source.width),"height":Int(surface.source.height),"nativeReceivedFrames":nativeReceivedFrames,"presentedDrawables":presentedDrawables,"lastNativeReceiveHostSeconds":lastNativeReceiveSeconds,"lastPresentationHostSeconds":lastPresentationSeconds,"usesDesktopCursor":surface.usesDesktopCursor,"cursorShape":cursorName as Any? ?? NSNull(),"cursorTracking":cursorLease != nil]}
-    init(window:NSWindow,launch:@escaping ()->DesktopLaunch?,frameKey:String?,resized:@escaping (DesktopViewport)->Void)throws{
-        self.launch=launch;self.frameKey=frameKey;self.resized=resized;surface=DesktopSurface(renderer:try WindowRenderer(opaque:true))
+    init(window:NSWindow,launch:@escaping ()->DesktopLaunch?,frameKey:String?,shouldClose:@escaping ()->Bool,
+         resized:@escaping (DesktopViewport)->Void)throws{
+        self.launch=launch;self.frameKey=frameKey;self.resized=resized;self.shouldClose=shouldClose
+        surface=DesktopSurface(renderer:try WindowRenderer(opaque:true))
         self.window=window
         super.init()
         surface.renderer.onPresented={ [weak self] _ in
@@ -465,7 +474,15 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
         finishCursorProbe(error:"The desktop started resizing during the cursor probe.")
         pendingResolution=size;surface.releaseInput();surface.inputAvailable=false;releaseCursorLease()
     }
-    func finishResolutionChange(){pendingResolution=nil;surface.inputAvailable=true;refreshCursorLease()}
+    func finishResolutionChange(){pendingResolution=nil;surface.inputAvailable = !pausing;refreshCursorLease()}
+    func prepareToPause() async {
+        pausing=true;surface.inputAvailable=false
+        releaseCursorLease();surface.cancelClipboard();surface.releaseInput()
+        if let desktop {
+            await withCheckedContinuation { continuation in desktop.inputSubmitted {continuation.resume()} }
+        }
+    }
+    func cancelPause(){pausing=false;surface.inputAvailable=pendingResolution == nil;refreshCursorLease()}
     func show(){
         if window.contentView !== surface {
             window.contentView=surface
@@ -551,6 +568,7 @@ final class DesktopWindow:NSObject,NSWindowDelegate {
             native=reader;reader.start()
         }
     }
+    func windowShouldClose(_ sender:NSWindow)->Bool {shouldClose()}
     func windowWillClose(_ notification:Notification){stop()}
     func windowDidBecomeKey(_ notification:Notification){surface.updateDesktopCursor();refreshCursorLease()}
     func windowDidResignKey(_ notification:Notification){surface.updateDesktopCursor();surface.cancelClipboard();surface.releaseInput()}
