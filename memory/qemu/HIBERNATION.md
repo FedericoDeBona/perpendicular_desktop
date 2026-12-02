@@ -50,11 +50,12 @@ kernel adeguato, identificare modulo/stack e conservare i dati/protezioni.
 Un parser di minidump utente non è una misura valida di un dump kernel.
 
 Sul profilo principale .113, il 2 dicembre la stessa ricetta ha superato
-il relink e i gate, ma il ciclo S4 ha avviato di nuovo Windows da zero.
-KD ARM64 ha letto il nuovo minidump e lo stack `KeSaveStateForHibernate`
-con access violation. Il prossimo confronto deve localizzare la prima
-eccezione o lo stato CPU errato prima di ripetere il ciclo. Il diario
-conserva i dettagli e i limiti del campione.
+il relink e i gate. QEMU è uscito, la riapertura ha raggiunto la ripresa S4
+e Windows ha registrato un'eccezione prima di ripiegare sull'avvio completo.
+Il dump e il PDB del kernel installato collocano il bugcheck in
+`PsSetProcessFaultInformation` durante la gestione di un'eccezione all'avvio
+di un thread. Il prossimo confronto deve identificare la prima divergenza
+dopo la ripresa. [Cronologia verificata](../../docs/VERIFICATION.md#2-dicembre--ripresa-s4-individuata-nella-cronologia).
 
 Qualificare il ciclo con un checkpoint offline e sulla VM autorizzata
 per la prova. Il criterio è una finestra con testo non salvato che sopravvive
