@@ -35,7 +35,7 @@ Copy-Item -LiteralPath $Cecil -Destination (Join-Path $OutputDirectory 'Mono.Cec
 $patcher = Join-Path $OutputDirectory 'PatchGame.exe'
 $plugin = Join-Path $OutputDirectory 'LokFriends.dll'
 $patched = Join-Path $OutputDirectory 'Assembly-CSharp.dll'
-$sourceFiles = 'Challenge.cs', 'GlassPuzzle.cs', 'PatchGame.cs'
+$sourceFiles = 'Challenge.cs', 'RankedPuzzle.cs', 'PatchGame.cs'
 foreach ($sourceFile in $sourceFiles) {
     Copy-Item -LiteralPath (Join-Path $SourceDirectory $sourceFile) -Destination $OutputDirectory
 }
@@ -43,7 +43,7 @@ foreach ($sourceFile in $sourceFiles) {
 $libraries = 'mscorlib', 'netstandard', 'Assembly-CSharp', 'UnityEngine.CoreModule', 'UnityEngine.IMGUIModule',
     'UnityEngine.UIModule', 'UnityEngine.UI', 'UnityEngine.TextRenderingModule', 'Unity.TextMeshPro'
 $references = $libraries | ForEach-Object { '/reference:' + (Join-Path $original "$_.dll") }
-& $compiler /nologo /target:library /optimize+ /nostdlib+ "/out:$plugin" @references (Join-Path $OutputDirectory 'Challenge.cs') (Join-Path $OutputDirectory 'GlassPuzzle.cs')
+& $compiler /nologo /target:library /optimize+ /nostdlib+ "/out:$plugin" @references (Join-Path $OutputDirectory 'Challenge.cs') (Join-Path $OutputDirectory 'RankedPuzzle.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Challenge compilation failed' }
 & $compiler /nologo /target:exe /optimize+ "/out:$patcher" "/reference:$OutputDirectory\Mono.Cecil.dll" (Join-Path $OutputDirectory 'PatchGame.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Patcher compilation failed' }

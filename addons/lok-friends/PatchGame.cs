@@ -57,64 +57,6 @@ internal static class PatchGame
         }
     }
 
-    private static void PatchGlassGenerator(ModuleDefinition game, TypeDefinition hooks)
-    {
-        MethodDefinition generate = Method(game, "LOKGenerator", "GenerateLevel");
-        Instruction cycleStore = generate.Body.Instructions.Single(i => i.Offset == 79 &&
-            i.OpCode == OpCodes.Stsfld && ((FieldReference)i.Operand).Name == "cycles");
-        generate.Body.GetILProcessor().InsertBefore(cycleStore, Instruction.Create(OpCodes.Call,
-            Hook(game, hooks, "SelectCycles", game.TypeSystem.Int32, game.TypeSystem.Int32)));
-
-        MethodDefinition step = Method(game, "LOKGenerator", "AddSolveStep");
-        ILProcessor stepIl = step.Body.GetILProcessor();
-        stepIl.InsertBefore(step.Body.Instructions[0], Instruction.Create(OpCodes.Ldarg_0));
-        stepIl.InsertAfter(step.Body.Instructions[0], Instruction.Create(OpCodes.Call,
-            Hook(game, hooks, "GuardStep", game.TypeSystem.Void, game.TypeSystem.Int32)));
-        Instruction choose = CallTo(step, "Random", "Range");
-        FieldDefinition words = step.DeclaringType.Fields.Single(field => field.Name == "validWords");
-        stepIl.InsertBefore(choose, Instruction.Create(OpCodes.Ldarg_0));
-        stepIl.InsertBefore(choose, Instruction.Create(OpCodes.Ldsfld, words));
-        choose.Operand = Hook(game, hooks, "SelectWord", game.TypeSystem.Int32,
-            game.TypeSystem.Int32, game.TypeSystem.Int32, game.TypeSystem.Int32, words.FieldType);
-
-        MethodDefinition ta = Method(game, "LOKGenerator", "AddTA");
-        Instruction targetCount = ta.Body.Instructions.Single(i => i.Offset == 342 &&
-            i.OpCode == OpCodes.Call && ((MethodReference)i.Operand).Name == "Range");
-        targetCount.Operand = Hook(game, hooks, "SelectTargetCount", game.TypeSystem.Int32,
-            game.TypeSystem.Int32, game.TypeSystem.Int32);
-
-        foreach (string name in new[] { "AddTA", "AddTLAK", "AddLOK" })
-        {
-            MethodDefinition placement = Method(game, "LOKGenerator", name);
-            Instruction pivot = CallTo(placement, "GenLevelBoard", "GetRandomBlackTilePos");
-            var originalPivot = (MethodReference)pivot.Operand;
-            pivot.OpCode = OpCodes.Call;
-            pivot.Operand = Hook(game, hooks, "SelectPivot", originalPivot.ReturnType,
-                originalPivot.DeclaringType, game.TypeSystem.Int32);
-
-            Instruction[] targets = placement.Body.Instructions.Where(i =>
-            {
-                var target = i.Operand as MethodReference;
-                return i.OpCode == OpCodes.Callvirt && target != null &&
-                    target.DeclaringType.Name == "GenLevelBoard" && target.Name == "AddTile";
-            }).ToArray();
-            if (targets.Length != (name == "AddTLAK" ? 2 : 1))
-                throw new InvalidOperationException("Unexpected number of target placements in " + name);
-            ILProcessor il = placement.Body.GetILProcessor();
-            for (int ordinal = 0; ordinal < targets.Length; ordinal++)
-            {
-                Instruction target = targets[ordinal];
-                var original = (MethodReference)target.Operand;
-                TypeReference[] parameters = new[] { original.DeclaringType }
-                    .Concat(original.Parameters.Select(parameter => parameter.ParameterType))
-                    .Concat(new[] { game.TypeSystem.Int32 }).ToArray();
-                il.InsertBefore(target, Instruction.Create(OpCodes.Ldc_I4, ordinal));
-                target.OpCode = OpCodes.Call;
-                target.Operand = Hook(game, hooks, "PlaceTarget", original.ReturnType, parameters);
-            }
-        }
-    }
-
     private static int Main(string[] args)
     {
         if (args.Length != 3)
@@ -135,7 +77,6 @@ internal static class PatchGame
         {
             ModuleDefinition game = original.MainModule;
             TypeDefinition hooks = plugin.MainModule.GetType("LokFriends.Challenge");
-            PatchGlassGenerator(game, plugin.MainModule.GetType("LokFriends.GlassPuzzle"));
 
             MethodDefinition visit = Method(game, "DailyMenu", "Visit");
             ILProcessor visitIl = visit.Body.GetILProcessor();

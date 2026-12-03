@@ -19,7 +19,8 @@ namespace LokFriends
             }
         }
 
-        private const string RoundVersion = "2 ";
+        private const string RoundVersion = "3 ";
+        private const string GlassRoundVersion = "2 ";
         private static Challenge instance;
         private DailyMenu menu;
         private Round round;
@@ -62,8 +63,8 @@ namespace LokFriends
         {
             int seed = unchecked(instance.round.Seed + 104729 * slot);
             GenLevel level;
-            if (slot == 3)
-                level = GlassPuzzle.Generate(seed);
+            if (slot == 1 || slot == 3)
+                level = RankedPuzzle.Generate(slot, seed);
             else
             {
                 LOKGenerator.SetSeed(seed);
@@ -111,13 +112,13 @@ namespace LokFriends
                     throw new FormatException("A challenge round requires four lines.");
 
                 bool legacy = !lines[0].StartsWith(RoundVersion, StringComparison.Ordinal);
-                string seed = legacy ? lines[0] : lines[0].Substring(RoundVersion.Length);
+                bool hasVersion = !legacy || lines[0].StartsWith(GlassRoundVersion, StringComparison.Ordinal);
+                string seed = hasVersion ? lines[0].Substring(RoundVersion.Length) : lines[0];
                 var saved = new Round(int.Parse(seed, CultureInfo.InvariantCulture));
-                // The third grid has changed. Keep its old times in the
-                // original record and reconnect only times with the same grid.
-                for (int i = 0; i < (legacy ? 2 : saved.Times.Length); i++)
+                // Only the second grid still corresponds to times from earlier rounds.
+                for (int i = 0; i < saved.Times.Length; i++)
                 {
-                    if (lines[i + 1].Length == 0)
+                    if ((legacy && i != 1) || lines[i + 1].Length == 0)
                         continue;
 
                     foreach (string value in lines[i + 1].Split(','))
@@ -128,7 +129,7 @@ namespace LokFriends
                 }
                 if (legacy)
                 {
-                    string backup = StatePath + ".before-glass-update";
+                    string backup = StatePath + ".before-no-ice-update";
                     if (!File.Exists(backup))
                         File.Copy(StatePath, backup);
                 }
