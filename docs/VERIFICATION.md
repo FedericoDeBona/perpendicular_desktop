@@ -1,5 +1,10 @@
 # Diario delle verifiche
 
+## 3 dicembre — LOK, alternative per le sfide custom
+
+- **Riscontro dell'utente.** La seconda sfida piace. La prima e la terza continuano a deludere dopo la rigenerazione. Il ghiaccio esce dalle alternative considerate.
+- **Controllo in sola lettura.** Nella copia Windows `LOK-Daily-Calendar` le due DLL hanno ancora gli hash `40c9935b…` e `d5d8f63b…` della distribuzione del 20 novembre. I sorgenti e la chiamata del menu confermano che 1 e 2 usano lo stesso profilo del generatore e gli stessi interruttori, con semi distinti. La 3 passa al generatore con ghiaccio. Confrontato anche l'eseguibile QEMU effettivo con quello del bundle Perpendicular .114: hash uguale. Servizio guest in esecuzione. Il primo tentativo di lettura guest ha trovato il socket predefinito assente, la lettura al socket della main è riuscita. Nessuna partita o modifica del gioco in questa ricognizione.
+
 ## 2 dicembre — Nuova ripresa S4 fino al kernel
 
 - **Main e salvataggio.** Prima della prova ritrovati app ordinaria, QEMU effettivo, servizio Windows e driver con gli hash precedenti. Nessuna connessione attiva nel relay e nessuna finestra applicativa utente in uso. Arresto normale e checkpoint offline. Stessa candidata ERRIDR, con firma e cinque gate verificati. Finestra di prova distinta e relay fermo. QEMU aveva 4.658,3 MiB residenti e 1.408 MiB di RAM aggiunta. Richiesto S4 dal guest, evento `guest-shutdown` e processi VM usciti in 34,48 s. Dopo ⌘Q assenti frontend, QEMU, TPM e renderer.
