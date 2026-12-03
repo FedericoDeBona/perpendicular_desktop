@@ -19,7 +19,8 @@ namespace LokFriends
             }
         }
 
-        private const string RoundVersion = "3 ";
+        private const string RoundVersion = "4 ";
+        private const string NoIceRoundVersion = "3 ";
         private const string GlassRoundVersion = "2 ";
         private static Challenge instance;
         private DailyMenu menu;
@@ -112,7 +113,8 @@ namespace LokFriends
                     throw new FormatException("A challenge round requires four lines.");
 
                 bool legacy = !lines[0].StartsWith(RoundVersion, StringComparison.Ordinal);
-                bool hasVersion = !legacy || lines[0].StartsWith(GlassRoundVersion, StringComparison.Ordinal);
+                bool hasVersion = !legacy || lines[0].StartsWith(NoIceRoundVersion, StringComparison.Ordinal) ||
+                    lines[0].StartsWith(GlassRoundVersion, StringComparison.Ordinal);
                 string seed = hasVersion ? lines[0].Substring(RoundVersion.Length) : lines[0];
                 var saved = new Round(int.Parse(seed, CultureInfo.InvariantCulture));
                 // Only the second grid still corresponds to times from earlier rounds.
@@ -129,7 +131,7 @@ namespace LokFriends
                 }
                 if (legacy)
                 {
-                    string backup = StatePath + ".before-no-ice-update";
+                    string backup = StatePath + ".before-hard-update";
                     if (!File.Exists(backup))
                         File.Copy(StatePath, backup);
                 }

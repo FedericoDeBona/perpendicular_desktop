@@ -1,5 +1,12 @@
 # Diario delle verifiche
 
+## 3 dicembre — LOK, sfide 1 e 3 più difficili
+
+- **Base locale e riscontro.** L'utente ha completato le sfide e giudicato troppo facile la prima revisione senza ghiaccio, indicando un tempo di pochi secondi. Verificati QEMU della main .114 uguale alla canonica, servizio Windows `01b7cfc1…` e DLL del gioco `7b7050cc…`/`fad9a3a8…` conformi alla precedente installazione.
+- **Implementazione.** I livelli 1 e 3 assemblano griglie più grandi con le operazioni native di posizionamento per LOK, TLAK e TA. La selezione cerca soluzioni minime con almeno 7 e 9 mosse, almeno 3 e 5 decisioni prima delle ultime due mosse e più poteri. I primi tentativi senza normalizzare i bersagli nativi e senza escludere precocemente gli stati impossibili non producevano candidati ammessi nel campione. La prima compilazione della normalizzazione ha trovato una doppia definizione di `Queue<T>`; la versione distribuita usa una sequenza indicizzata. Il filtro termina anche sui candidati troppo costosi da analizzare.
+- **Copia isolata.** Nei tre semi finali, 1 da 29–35 tessere con minimo 7 mosse, 3 da 39–44 con minimo 9. Qualificati e ricontrollati otto semi distinti di riserva per livello, fino a 8 e 10 mosse e 40 e 48 tessere rispettivamente. Apertura algoritmica della 3 nel campione 0,46–1,68 s. Sei griglie della 2 con tre semi e due configurazioni sono identiche alla revisione di riferimento anche dopo avere generato gli altri slot.
+- **Distribuzione e gioco ordinario.** Installato plugin `9efd4ca4…` con backup. L'assemblato del gioco è rimasto byte per byte `7b7050cc…`. Entrati nei livelli 1 e 3, entrambe le griglie ampie visibili senza ghiaccio e nessuna eccezione pertinente. Migrazione v4 verificata con seme e tempi della 2 uguali e archivio identico al record precedente. Salvataggi della campagna byte-identici. Gioco lasciato nel menu delle sfide, attività temporanee rimosse. Il riscontro dell'utente sulla nuova difficoltà resta aperto.
+
 ## 3 dicembre — LOK, generazione senza ghiaccio installata
 
 - **Base locale.** Perpendicular .114 con QEMU effettivo uguale al bundle e servizio Windows con lo stesso hash del bundle. Pacchetto x86 `6cf6a7915f20` presente. Le DLL effettive della copia `LOK-Daily-Calendar` coincidevano con la distribuzione dal 20 novembre prima della sostituzione.
