@@ -2,6 +2,7 @@
 
 ## 3 dicembre — LOK, alternative per le sfide custom
 
+- **Chiarimento dell'utente.** L'obiettivo è la qualità delle griglie prodotte automaticamente a ogni rigenerazione. La proposta di un mazzo di griglie disegnate a mano è ritirata. I criteri di selezione procedurale sono una proposta progettuale, ancora da provare nel gioco.
 - **Riscontro dell'utente.** La seconda sfida piace. La prima e la terza continuano a deludere dopo la rigenerazione. Il ghiaccio esce dalle alternative considerate.
 - **Controllo in sola lettura.** Nella copia Windows `LOK-Daily-Calendar` le due DLL hanno ancora gli hash `40c9935b…` e `d5d8f63b…` della distribuzione del 20 novembre. I sorgenti e la chiamata del menu confermano che 1 e 2 usano lo stesso profilo del generatore e gli stessi interruttori, con semi distinti. La 3 passa al generatore con ghiaccio. Confrontato anche l'eseguibile QEMU effettivo con quello del bundle Perpendicular .114: hash uguale. Servizio guest in esecuzione. Il primo tentativo di lettura guest ha trovato il socket predefinito assente, la lettura al socket della main è riuscita. Nessuna partita o modifica del gioco in questa ricognizione.
 
