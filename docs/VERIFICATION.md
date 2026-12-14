@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Texture con più livelli di dettaglio
+
+- **Implementazione.** Il [grafo v18](../graphics/renderer/checkpoint-d3d11-mipmaps.patch) copia ciascun livello di una texture 2D a strato singolo con il suo pitch, salva il conteggio e ricrea l’intervallo della vista shader o il mip del render target. Le superfici condivise restano vincolate al layout a un livello.
+- **Prova mirata, PASS circoscritto.** Il worker ricreato restituisce la texture A8 immutabile con due livelli. Due serie di pixel distinte sono presenti nella nuova acquisizione e la vista shader resta legata allo slot. Il nuovo draw modifica ancora i pixel attesi. La prova ARM ripete il ciclo con QEMU e worker nuovi e conferma la copia VirGL2 e la pubblicazione nativa sul nuovo processo.
+- **Distribuzione.** Il primo tentativo dal runtime base conservato fallisce perché la ricevuta di link riferisce il vecchio percorso del bundle. La ricetta collega ora la libreria del runtime di riferimento già verificato per hash. Baseline QEMU, controlli congiunti del pacchetto e firma superati. Grafo v18 installato nell’app canonica, verifica Windows in corso. Evidenze locali nella directory privata del grafo v18.
+
 ## 14 dicembre — Primo salvataggio dal menu nell’app principale
 
 - **Implementazione.** Il comando esplicito «Salva stato e chiudi» usa QEMU CPR in un file privato, arresta il processo dopo la cattura confermata, controlla l’identità di disco, firmware, TPM, impostazioni e runtime e riprende all’apertura. Una prova isolata del filesystem verifica recupero della sorgente dopo rifiuto, rigetto di un’immagine con disco cambiato e consumo dell’immagine dopo ripresa simulata.

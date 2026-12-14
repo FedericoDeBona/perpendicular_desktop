@@ -213,6 +213,13 @@ def main():
     commands = {(build / row['file']).resolve(): row for row in
                 json.loads((build / 'compile_commands.json').read_text())}
     link = list(receipt['link'])
+    if args.neptune_renderer:
+        # A retained runtime may have moved after a new app was installed.
+        # Link against the renderer already checked against that base manifest.
+        libraries = [item for item in link if item.endswith('/lib/libvirglrenderer.1.dylib')]
+        if len(libraries) != 1:
+            raise ValueError('Unexpected VirGL library in the QEMU link receipt')
+        link[link.index(libraries[0])] = str(native / 'lib/libvirglrenderer.1.dylib')
 
     out.mkdir(mode=0o700)
     fixture = out / 'Contents'

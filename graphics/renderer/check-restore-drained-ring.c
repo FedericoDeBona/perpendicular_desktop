@@ -136,7 +136,7 @@ append64(uint8_t **cursor, uint64_t value)
 
 static void
 create_probe_texture(uint64_t texture, DXGI_FORMAT format, D3D11_USAGE usage,
-                     uint32_t bind, uint32_t cpu_access)
+                     uint32_t bind, uint32_t cpu_access, uint32_t mips)
 {
    uint64_t words[24] = {0};
    uint8_t *base = (void *)words;
@@ -145,7 +145,7 @@ create_probe_texture(uint64_t texture, DXGI_FORMAT format, D3D11_USAGE usage,
    append64(&cursor, 1); /* pDesc present */
    append32(&cursor, tex_width);
    append32(&cursor, tex_height);
-   append32(&cursor, 1); /* mip levels */
+   append32(&cursor, mips);
    append32(&cursor, 1); /* array size */
    append32(&cursor, format);
    append32(&cursor, 1); /* sample count */
@@ -189,7 +189,7 @@ create_device(bool create_texture)
 
    if (create_texture)
       create_probe_texture(texture_id, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_USAGE_DEFAULT,
-                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0);
+                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1);
 }
 
 #define CONTEXT_CMD(method) NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceContext, \
@@ -980,8 +980,9 @@ struct texture_update {
    uint32_t texels[texel_count];
 };
 
-static const uint8_t alpha_texels[texel_count] = {
+static const uint8_t alpha_texels[texel_count + tex_width / 2] = {
    0x07, 0x18, 0x29, 0x3a, 0x4b, 0x5c, 0x6d, 0x7e, 0x8f, 0x90, 0xa1, 0xb2,
+   0x5f, 0x0d, /* level 1 */
 };
 
 static const uint8_t staging_texels[texel_count] = {
@@ -989,7 +990,7 @@ static const uint8_t staging_texels[texel_count] = {
 };
 
 static void
-write_alpha_texture(uint64_t texture, const uint8_t *texels)
+write_alpha_texture(uint64_t texture, const uint8_t *texels, uint32_t level, uint32_t size)
 {
    struct {
       struct npt_cmd_resource_update command;
@@ -1000,12 +1001,13 @@ write_alpha_texture(uint64_t texture, const uint8_t *texels)
             .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_RESOURCE,
                                                NPT_TRANSPORT_RESOURCE_UPDATE),
             .object_id = texture,
-            .cmd_size = sizeof(update),
+            .cmd_size = sizeof(struct npt_cmd_resource_update) + ((size + 7u) & ~7u),
          },
-         .row_pitch = tex_width, .byte_size = sizeof(alpha_texels), .context_id = immediate_id,
+         .subresource = level, .row_pitch = tex_width >> level,
+         .byte_size = size, .context_id = immediate_id,
       },
    };
-   memcpy(update.texels, texels, sizeof(update.texels));
+   memcpy(update.texels, texels, size);
    submit(&update, update.command.header.cmd_size);
 }
 
@@ -1103,7 +1105,7 @@ expect_description(const uint8_t *bytes, uint32_t position)
 
 static void
 expect_alpha_texture_desc(uint8_t *bytes, uint64_t id, D3D11_USAGE usage,
-                          uint32_t bind, uint32_t cpu)
+                          uint32_t bind, uint32_t cpu, uint32_t mips)
 {
    const uint32_t offset = control_offset + reply_size;
    struct npt_cmd_set_reply_stream stream = {
@@ -1122,7 +1124,7 @@ expect_alpha_texture_desc(uint8_t *bytes, uint64_t id, D3D11_USAGE usage,
    for (unsigned i = 0; i < 500; ++i) {
       uint32_t desc[11];
       memcpy(desc, bytes + offset + sizeof(struct npt_reply_header) + sizeof(uint64_t), sizeof(desc));
-      if (desc[0] == tex_width && desc[1] == tex_height && desc[4] == DXGI_FORMAT_A8_UNORM &&
+      if (desc[0] == tex_width && desc[1] == tex_height && desc[2] == mips && desc[4] == DXGI_FORMAT_A8_UNORM &&
           desc[7] == usage && desc[8] == bind && desc[9] == cpu)
          return;
       usleep(1000);
@@ -1216,11 +1218,12 @@ int main(int argc, char **argv)
             request_interface(bytes, immediate_id, video_context_id, &NPT_IID_ID3D11VideoContext,
                               NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
             create_probe_texture(sample_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_IMMUTABLE,
-                                 D3D11_BIND_SHADER_RESOURCE, 0);
-            write_alpha_texture(sample_texture_id, alpha_texels);
+                                 D3D11_BIND_SHADER_RESOURCE, 0, 2);
+            write_alpha_texture(sample_texture_id, alpha_texels, 0, texel_count);
+            write_alpha_texture(sample_texture_id, alpha_texels + texel_count, 1, tex_width / 2);
             create_probe_texture(staging_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_STAGING,
-                                 0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE);
-            write_alpha_texture(staging_texture_id, staging_texels);
+                                 0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 1);
+            write_alpha_texture(staging_texture_id, staging_texels, 0, sizeof(staging_texels));
             create_bound_shader_view(bytes, sample_texture_id, shader_view_id, shader_view_slot, false);
             const D3D11_BUFFER_DESC raw = {
                .ByteWidth = 32, .Usage = D3D11_USAGE_DEFAULT,
@@ -1398,9 +1401,9 @@ int main(int argc, char **argv)
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
             expect_alpha_texture_desc(bytes, sample_texture_id, D3D11_USAGE_IMMUTABLE,
-                                      D3D11_BIND_SHADER_RESOURCE, 0);
+                                      D3D11_BIND_SHADER_RESOURCE, 0, 2);
             expect_alpha_texture_desc(bytes, staging_texture_id, D3D11_USAGE_STAGING,
-                                      0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE);
+                                      0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 1);
             expect_tessellation_shader(bytes, CONTEXT_CMD(HSGetShader), hull_id, NPT_OBJECT_TYPE_ID3D11HULLSHADER);
             expect_tessellation_shader(bytes, CONTEXT_CMD(DSGetShader), domain_id, NPT_OBJECT_TYPE_ID3D11DOMAINSHADER);
             bind_shader(CONTEXT_CMD(HSSetShader), 0);
@@ -1485,7 +1488,7 @@ int main(int argc, char **argv)
             expect_graph_bytes(graph_memory, state.graph.state_size, buffer_data, sizeof(buffer_data),
                                "D3D11 constant buffer");
             expect_graph_bytes(graph_memory, state.graph.state_size, alpha_texels, sizeof(alpha_texels),
-                               "Immutable A8 texture");
+                               "Immutable A8 texture and mip pixels");
             expect_graph_bytes(graph_memory, state.graph.state_size, staging_texels, sizeof(staging_texels),
                                "Staging A8 texture");
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
@@ -1494,7 +1497,7 @@ int main(int argc, char **argv)
             puts("draw-restore: the original fence returned its saved value and published a new completion");
             puts("draw-restore: constant buffer binding and bytes survived in the resumed worker");
             puts("draw-restore: original texture and buffer shader views survived in their pixel stage slots");
-            puts("draw-restore: immutable and staging A8 textures retain their original usage and pixel data");
+            puts("draw-restore: immutable and staging A8 textures retain their usage, mip levels and pixel data");
             puts("draw-restore: the original hull and domain shaders returned from their restored slots");
             puts("draw-restore: original input layout identity survived in its assembler binding");
          } else {

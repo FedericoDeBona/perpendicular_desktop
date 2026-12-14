@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — texture con più mip level.** Il grafo v18 riprende tutti i pixel della catena di mip e conserva il livello o l’intervallo selezionato dalle viste. Prova circoscritta fra renderer nuovi superata. Bundle v18 installato nella posizione principale e in verifica sullo stesso disco Windows. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-più-livelli-di-dettaglio)
+
 **14 dicembre — primo salvataggio dal menu in .114.** Il bundle firmato con QEMU v6 e grafo v17 è installato nella posizione principale. Il comando «Salva stato e chiudi» è visibile e avvia il salvataggio. Neptune rifiuta una texture del compositore con 11 mip level. Windows riprende nella stessa istanza, con il documento di prova ancora modificabile e l’app Direct3D in grado di presentare un altro frame. Da verificare la candidata v18 e il ciclo completo nell’app principale. [Evidenze](VERIFICATION.md#14-dicembre--primo-salvataggio-dal-menu-nellapp-principale)
 
 **14 dicembre — superfici condivise rimaste nel compositore.** La candidata v16 acquisisce il grafo DWM di 235 oggetti e rifiuta ancora due superfici condivise dopo il rilascio del produttore. La v17 conserva e riprende anche quelle superfici nella prova ARM, inclusi i pixel e la nuova copia. Prossimo passo, ciclo dal menu nell’app installata sulla VM principale. [Evidenze](VERIFICATION.md#14-dicembre--superfici-condivise-conservate-dopo-il-rilascio-del-produttore)

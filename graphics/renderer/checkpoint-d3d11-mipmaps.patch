@@ -1,0 +1,315 @@
+diff --git a/src/neptune/npt_context.h b/src/neptune/npt_context.h
+index 0cb9ae4..ac6ba41 100644
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -452,6 +452,7 @@ npt_resource_transfer_texture(
+    struct npt_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+ uint32_t npt_texture_checkpoint_pixel_size(DXGI_FORMAT format);
++uint64_t npt_texture_checkpoint_bytes(const D3D11_TEXTURE2D_DESC *desc, bool allow_shared);
+ 
+ bool
+ npt_texture_checkpoint_read(
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index dcba6fe..87c7b69 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -47,10 +47,10 @@ struct npt_d3d11_record {
+       } fence;
+       struct {
+          uint32_t width, height, format, bind, misc, imported;
+-         uint32_t usage, cpu_access;
++         uint32_t usage, cpu_access, mip_levels;
+          struct npt_checkpoint_export share;
+       } texture;
+-      uint32_t view_format;
++      struct { uint32_t format, mip; } rtv;
+       struct { uint32_t format, dimension, first, count, flags; } srv;
+    } data;
+ };
+@@ -635,6 +635,7 @@ npt_d3d11_capture_import(struct npt_context *ctx, void *texture, const struct np
+    record->data.texture.format = desc.Format;
+    record->data.texture.bind = desc.BindFlags;
+    record->data.texture.misc = desc.MiscFlags;
++   record->data.texture.mip_levels = desc.MipLevels;
+    record->data.texture.imported = res_id;
+    return true;
+ }
+@@ -775,7 +776,9 @@ npt_d3d11_capture_shader_view(void *object, struct npt_d3d11_record *record)
+    record->data.srv.dimension = desc.ViewDimension;
+    switch (desc.ViewDimension) {
+    case D3D11_SRV_DIMENSION_TEXTURE2D:
+-      return !desc.Texture2D.MostDetailedMip && !desc.Texture2D.PlaneSlice && desc.Texture2D.MipLevels == 1;
++      record->data.srv.first = desc.Texture2D.MostDetailedMip;
++      record->data.srv.count = desc.Texture2D.MipLevels;
++      return !desc.Texture2D.PlaneSlice && desc.Texture2D.MipLevels;
+    case D3D11_SRV_DIMENSION_BUFFER:
+       record->data.srv.first = desc.Buffer.FirstElement;
+       record->data.srv.count = desc.Buffer.NumElements;
+@@ -797,10 +800,14 @@ npt_d3d11_view_has_parent(const struct npt_d3d11_record *view,
+                          const struct npt_d3d11_record *parent)
+ {
+    if (npt_d3d11_base_type(view->type) == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW)
+-      return parent->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D;
++      return parent->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
++             view->data.rtv.mip < parent->data.texture.mip_levels;
+    switch (view->data.srv.dimension) {
+    case D3D11_SRV_DIMENSION_TEXTURE2D:
+-      return parent->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D;
++      return parent->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D && view->data.srv.count &&
++             view->data.srv.first < parent->data.texture.mip_levels &&
++             (view->data.srv.count == UINT32_MAX ||
++              view->data.srv.count <= parent->data.texture.mip_levels - view->data.srv.first);
+    case D3D11_SRV_DIMENSION_BUFFER:
+    case D3D11_SRV_DIMENSION_BUFFEREX: {
+       if (parent->type != NPT_OBJECT_TYPE_ID3D11BUFFER || !view->data.srv.count ||
+@@ -886,23 +893,22 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+       if (type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW)
+          return npt_d3d11_capture_shader_view(object, record) &&
+                 npt_d3d11_view_has_parent(record, &records[record->parent - 1]);
+-      if (!npt_d3d11_view_has_parent(record, &records[record->parent - 1]))
+-         return false;
+-
+       if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1) {
+          D3D11_RENDER_TARGET_VIEW_DESC1 extended;
+          NPT_D3D11_METHOD(object, ID3D11RenderTargetView1_GetDesc1)(object, &extended);
+          if (extended.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D ||
+-             extended.Texture2D.MipSlice || extended.Texture2D.PlaneSlice)
++             extended.Texture2D.PlaneSlice)
+             return false;
+-         record->data.view_format = extended.Format;
++         record->data.rtv.format = extended.Format;
++         record->data.rtv.mip = extended.Texture2D.MipSlice;
+       } else {
+          NPT_D3D11_METHOD(object, ID3D11RenderTargetView_GetDesc)(object, &desc);
+-         if (desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || desc.Texture2D.MipSlice)
++         if (desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D)
+             return false;
+-         record->data.view_format = desc.Format;
++         record->data.rtv.format = desc.Format;
++         record->data.rtv.mip = desc.Texture2D.MipSlice;
+       }
+-      return true;
++      return npt_d3d11_view_has_parent(record, &records[record->parent - 1]);
+    }
+ 
+    ID3D11Device *device = NULL;
+@@ -929,9 +935,10 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+       record->data.texture.format = desc.Format;
+       record->data.texture.bind = desc.BindFlags;
+       record->data.texture.misc = desc.MiscFlags;
++      record->data.texture.mip_levels = desc.MipLevels;
+       record->data.texture.usage = desc.Usage;
+       record->data.texture.cpu_access = desc.CPUAccessFlags;
+-      *byte_count += (uint64_t)desc.Width * desc.Height * npt_texture_checkpoint_pixel_size(desc.Format);
++      *byte_count += npt_texture_checkpoint_bytes(&desc, true);
+       return !record->data.texture.misc ||
+              npt_d3d11_capture_shared(ctx, object, &record->data.texture.share);
+    }
+@@ -1168,7 +1175,8 @@ npt_d3d11_restore_shader_view(const struct npt_d3d11_record *record, ID3D11Resou
+    };
+    switch (desc.ViewDimension) {
+    case D3D11_SRV_DIMENSION_TEXTURE2D:
+-      desc.Texture2D.MipLevels = 1;
++      desc.Texture2D.MostDetailedMip = record->data.srv.first;
++      desc.Texture2D.MipLevels = record->data.srv.count;
+       break;
+    case D3D11_SRV_DIMENSION_BUFFER:
+       desc.Buffer.FirstElement = record->data.srv.first;
+@@ -1196,7 +1204,10 @@ npt_d3d11_restore_shader_view(const struct npt_d3d11_record *record, ID3D11Resou
+ 
+    D3D11_SHADER_RESOURCE_VIEW_DESC base = { .Format = desc.Format, .ViewDimension = desc.ViewDimension };
+    switch (desc.ViewDimension) {
+-   case D3D11_SRV_DIMENSION_TEXTURE2D: base.Texture2D.MipLevels = desc.Texture2D.MipLevels; break;
++   case D3D11_SRV_DIMENSION_TEXTURE2D:
++      base.Texture2D.MostDetailedMip = desc.Texture2D.MostDetailedMip;
++      base.Texture2D.MipLevels = desc.Texture2D.MipLevels;
++      break;
+    case D3D11_SRV_DIMENSION_BUFFER: base.Buffer = desc.Buffer; break;
+    case D3D11_SRV_DIMENSION_BUFFEREX: base.BufferEx = desc.BufferEx; break;
+    default: npt_com_release(device); return NULL;
+@@ -1400,13 +1411,14 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+          .Width = record->data.texture.width, .Height = record->data.texture.height,
+          .Format = record->data.texture.format, .BindFlags = record->data.texture.bind,
+          .MiscFlags = record->data.texture.misc, .Usage = record->data.texture.usage,
+-         .CPUAccessFlags = record->data.texture.cpu_access, .MipLevels = 1, .ArraySize = 1,
++         .CPUAccessFlags = record->data.texture.cpu_access,
++         .MipLevels = record->data.texture.mip_levels, .ArraySize = 1,
+          .SampleDesc = { .Count = 1 },
+       };
+       ID3D11Texture2D *texture = npt_texture_checkpoint_create(
+          parent, pixels + *offset, capacity - *offset, &desc);
+       if (texture)
+-         *offset += (uint64_t)desc.Width * desc.Height * npt_texture_checkpoint_pixel_size(desc.Format);
++         *offset += npt_texture_checkpoint_bytes(&desc, true);
+       return texture;
+    }
+    case NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW:
+@@ -1422,7 +1434,8 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+          if (!device3)
+             return NULL;
+          const D3D11_RENDER_TARGET_VIEW_DESC1 desc = {
+-            .Format = record->data.view_format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
++            .Format = record->data.rtv.format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
++            .Texture2D.MipSlice = record->data.rtv.mip,
+          };
+          ID3D11RenderTargetView1 *view1 = NULL;
+          const HRESULT hr = NPT_D3D11_METHOD(device3, ID3D11Device3_CreateRenderTargetView1)(
+@@ -1431,7 +1444,8 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+          return NPT_FAILED(hr) ? NULL : view1;
+       }
+       const D3D11_RENDER_TARGET_VIEW_DESC desc = {
+-         .Format = record->data.view_format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
++         .Format = record->data.rtv.format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
++         .Texture2D.MipSlice = record->data.rtv.mip,
+       };
+       const HRESULT hr = NPT_D3D11_METHOD(device, ID3D11Device_CreateRenderTargetView)(
+          device, parent, &desc, &view);
+@@ -1508,7 +1522,7 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+          if (!pixel_bytes)
+             goto done;
+          if (npt_shared_checkpoint_misc_valid(r->data.texture.misc)) {
+-            if ((!!share->blob_id == !!r->data.texture.imported) ||
++            if (r->data.texture.mip_levels != 1 || (!!share->blob_id == !!r->data.texture.imported) ||
+                 r->data.texture.usage != D3D11_USAGE_DEFAULT || r->data.texture.cpu_access ||
+                 !r->data.texture.width || !r->data.texture.height ||
+                 r->data.texture.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+diff --git a/src/neptune/npt_resource.c b/src/neptune/npt_resource.c
+index b4498f6..a1a3d83 100644
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -688,19 +688,22 @@ npt_texture_checkpoint_usage(const D3D11_TEXTURE2D_DESC *desc, bool allow_shared
+    }
+ }
+ 
+-static uint32_t
+-npt_texture_checkpoint_row_bytes(const D3D11_TEXTURE2D_DESC *desc, uint64_t capacity,
+-                                 bool allow_shared)
++uint64_t
++npt_texture_checkpoint_bytes(const D3D11_TEXTURE2D_DESC *desc, bool allow_shared)
+ {
+    const uint32_t pixel_bytes = npt_texture_checkpoint_pixel_size(desc->Format);
+-   const bool valid = pixel_bytes &&
+-          desc->Width && desc->Width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
+-          desc->Height && desc->Height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
+-          desc->MipLevels == 1 && desc->ArraySize == 1 &&
+-          desc->SampleDesc.Count == 1 && desc->SampleDesc.Quality == 0 &&
+-          npt_texture_checkpoint_usage(desc, allow_shared) &&
+-          (uint64_t)desc->Width * desc->Height * pixel_bytes <= capacity;
+-   return valid ? desc->Width * pixel_bytes : 0;
++   if (!pixel_bytes || !desc->Width || desc->Width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
++       !desc->Height || desc->Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
++       !desc->MipLevels || desc->MipLevels > D3D11_REQ_MIP_LEVELS || desc->ArraySize != 1 ||
++       ((desc->MiscFlags || !allow_shared) && desc->MipLevels != 1) ||
++       (MAX2(desc->Width, desc->Height) >> (desc->MipLevels - 1)) == 0 ||
++       desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality ||
++       !npt_texture_checkpoint_usage(desc, allow_shared))
++      return 0;
++   uint64_t bytes = 0;
++   for (uint32_t level = 0; level < desc->MipLevels; level++)
++      bytes += (uint64_t)MAX2(1u, desc->Width >> level) * MAX2(1u, desc->Height >> level) * pixel_bytes;
++   return bytes;
+ }
+ 
+ bool
+@@ -721,8 +724,8 @@ npt_texture_checkpoint_read(
+ 
+    D3D11_TEXTURE2D_DESC desc;
+    NPT_TEXTURE_METHOD(texture, ID3D11Texture2D_GetDesc)(texture, &desc);
+-   const uint32_t row_bytes = npt_texture_checkpoint_row_bytes(&desc, capacity, original != NULL);
+-   if (!row_bytes || (!original && desc.Usage != D3D11_USAGE_DEFAULT))
++   const uint64_t bytes = npt_texture_checkpoint_bytes(&desc, original != NULL);
++   if (!bytes || bytes > capacity || (!original && desc.Usage != D3D11_USAGE_DEFAULT))
+       return false;
+ 
+    if (original)
+@@ -749,22 +752,33 @@ npt_texture_checkpoint_read(
+             immediate, (ID3D11Resource *)staging, (ID3D11Resource *)texture);
+          NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Flush)(immediate);
+       }
+-      D3D11_MAPPED_SUBRESOURCE mapped = {0};
+-      if (!NPT_FAILED(NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Map)(
+-             immediate, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+-         if (mapped.pData && mapped.RowPitch >= row_bytes) {
+-            for (uint32_t row = 0; row < desc.Height; ++row)
+-               memcpy((uint8_t *)pixels + (size_t)row * row_bytes,
+-                      (const uint8_t *)mapped.pData + (size_t)row * mapped.RowPitch,
+-                      row_bytes);
+-            state->width = desc.Width;
+-            state->height = desc.Height;
+-            state->format = desc.Format;
+-            state->bind_flags = bind_flags;
+-            ok = true;
++      uint8_t *level_pixels = pixels;
++      const uint32_t pixel_bytes = npt_texture_checkpoint_pixel_size(desc.Format);
++      ok = true;
++      for (uint32_t level = 0; level < desc.MipLevels && ok; level++) {
++         const uint32_t rows = MAX2(1u, desc.Height >> level);
++         const uint32_t row_bytes = MAX2(1u, desc.Width >> level) * pixel_bytes;
++         D3D11_MAPPED_SUBRESOURCE mapped = {0};
++         if (NPT_FAILED(NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Map)(
++                immediate, (ID3D11Resource *)staging, level, D3D11_MAP_READ, 0, &mapped))) {
++            ok = false;
++            break;
++         }
++         ok = mapped.pData && mapped.RowPitch >= row_bytes;
++         if (ok) {
++            for (uint32_t row = 0; row < rows; row++)
++               memcpy(level_pixels + (size_t)row * row_bytes,
++                      (const uint8_t *)mapped.pData + (size_t)row * mapped.RowPitch, row_bytes);
++            level_pixels += (size_t)rows * row_bytes;
+          }
+          NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Unmap)(
+-            immediate, (ID3D11Resource *)staging, 0);
++            immediate, (ID3D11Resource *)staging, level);
++      }
++      if (ok) {
++         state->width = desc.Width;
++         state->height = desc.Height;
++         state->format = desc.Format;
++         state->bind_flags = bind_flags;
+       }
+       if (!can_map)
+          npt_com_release(staging);
+@@ -778,16 +792,22 @@ npt_texture_checkpoint_create(
+    ID3D11Device *device, const void *pixels, uint64_t capacity,
+    const D3D11_TEXTURE2D_DESC *desc)
+ {
+-   const uint32_t row_bytes = npt_texture_checkpoint_row_bytes(desc, capacity, true);
+-   if (!row_bytes)
++   const uint64_t bytes = npt_texture_checkpoint_bytes(desc, true);
++   if (!bytes || bytes > capacity)
+       return NULL;
+ 
+-   const D3D11_SUBRESOURCE_DATA data = {
+-      .pSysMem = pixels, .SysMemPitch = row_bytes,
+-   };
++   D3D11_SUBRESOURCE_DATA data[D3D11_REQ_MIP_LEVELS] = {0};
++   const uint8_t *level_pixels = pixels;
++   const uint32_t pixel_bytes = npt_texture_checkpoint_pixel_size(desc->Format);
++   for (uint32_t level = 0; level < desc->MipLevels; level++) {
++      const uint32_t pitch = MAX2(1u, desc->Width >> level) * pixel_bytes;
++      data[level].pSysMem = level_pixels;
++      data[level].SysMemPitch = pitch;
++      level_pixels += (size_t)MAX2(1u, desc->Height >> level) * pitch;
++   }
+    ID3D11Texture2D *texture = NULL;
+    if (NPT_FAILED(NPT_TEXTURE_METHOD(device, ID3D11Device_CreateTexture2D)(
+-          device, desc, &data, &texture)) || !texture)
++          device, desc, data, &texture)) || !texture)
+       return NULL;
+ 
+    return texture;
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 62076d6..9157a3c 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -368,7 +368,7 @@ VIRGL_EXPORT int
+ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 17u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 18u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
+  * and stops guest submissions. Capture accepts a parked context; restore
