@@ -17,11 +17,7 @@ try {
  $failed=@()
  foreach($name in $allowed){
   try {
-   # Separate processes avoid Add-Type class collisions between folder runs.
-   $arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'configure-shared-folders.ps1'),'-Folder',$name)
-   if($name -cnotin $enabled){$arguments+='-Disable'}
-   $output=& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @arguments 2>&1
-   if($LASTEXITCODE -ne 0){throw ($output|Out-String)}
+   $output=& (Join-Path $PSScriptRoot 'configure-shared-folders.ps1') -Folder $name -Disable:($name -cnotin $enabled)
    $mode=if($name -cin $enabled){'shared'}else{'local'}
    if(($output|Out-String) -notmatch ('PERP_FOLDER_READY:'+$name+':'+$mode)){throw 'Missing mount confirmation.'}
   }catch{$failed+=($name+': '+$_.Exception.Message)}

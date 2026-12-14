@@ -68,6 +68,12 @@ if arguments.graphics_driver_dir:
 shared=repo/'.build/Perpendicular.app/Contents/Resources/Guest/SharedFiles'
 if not shared.is_dir():
     raise RuntimeError('Build the complete Mac app first: the Windows shared-folder payload is missing.')
+for source in (executable.with_name('perpendicular-shared-folders.exe'),
+               repo/'guest/install-shared-folders.ps1', repo/'guest/apply-shared-folders.ps1',
+               repo/'guest/configure-shared-folders.ps1'):
+    packaged = shared/source.name
+    if not source.is_file() or not packaged.is_file() or packaged.read_bytes() != source.read_bytes():
+        raise RuntimeError('Rebuild the Mac app for the windowless folder task: ' + source.name)
 x86=repo/'.build/Perpendicular.app/Contents/Resources/Guest/X86Graphics'
 video=repo/'.build/Perpendicular.app/Contents/Resources/Guest/VideoGraphics'
 subprocess.run([sys.executable,str(repo/'scripts/check-x86-payload.py'),

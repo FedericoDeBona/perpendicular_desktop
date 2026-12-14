@@ -529,6 +529,8 @@ Conservare dimensione percepita 1:1, controlli Windows sulle finestre principali
 
 ## TODO-003 — Gli stessi file Mac anche in Windows
 
+**14 dicembre — finestra PowerShell, FATTO nella main nel perimetro verificato.** Task per utente aggiornato in Windows e nel pacchetto della canonica. La prova mirata ha rilevato la console prima della modifica e zero finestre dopo. Task eseguito automaticamente dopo ripresa e nuovo avvio. Clone non eseguito. Per FS-004 resta da recuperare la configurazione da registri verificati e ottenere la conferma automatica delle cartelle selezionate. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
+
 **14 dicembre — finestra PowerShell durante la preparazione SMB.** Diagnosi circoscritta a screenshot, log e ricetta della main. Prossimo riscontro utile durante una riproduzione, identificare il processo del task e confermare la riconnessione delle cartelle senza una finestra in primo piano ad avvio e ripresa. Criterio ancora aperto. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
 
 **2 dicembre — FS-005, attesa del backend.** Primo avvio .112 e .113 respinto per attesa delle cartelle, ripresa riuscita dopo che il servizio ha iniziato ad ascoltare. Correzione del timeout ancora aperta. Criterio: primo avvio dopo rebuild fino al desktop e cartelle raggiungibili senza rilancio manuale del comando. [Evidenze](VERIFICATION.md#2-dicembre--pausa-e-ripresa-nella-vm-principale)

@@ -385,6 +385,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### FS-004 — Collegamento directory a un volume non più presente
 
+- **14 dicembre — console nascosta nella main.** Il task delle cartelle usa un avviatore ARM64 senza console e una sola istanza PowerShell. Verificati il cambio di visibilità sul task e il suo avvio automatico dopo ripresa e nuovo boot. FS-004 resta aperto per i quattro registri JSON rifiutati. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
+
 - **14 dicembre, main .114.** L’utente segnala una finestra PowerShell amministratore sia dopo un avvio sia dopo una ripresa. Lo screenshot delle 17:04:26 coincide con la preparazione SMB terminata alle 17:04:32 con lo stesso errore JSON su quattro cartelle. Il task delle cartelle avvia PowerShell nella sessione interattiva elevata senza nascondere la finestra. Attribuzione basata su log e sorgenti canonici, PID dello screenshot non acquisito. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
 
 - **1 dicembre, .105 Desktop.** Lettura diretta SMB riuscita su Scrivania, Documenti e Download. L’avviso automatico torna con gli stessi registri JSON rifiutati del 26 novembre. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).

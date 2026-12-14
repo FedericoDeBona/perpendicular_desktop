@@ -27,6 +27,9 @@ def prepare(app):
  if shared.exists():shutil.rmtree(shared)
  shared.mkdir(parents=True)
  for name in ['install-shared-folders.ps1','configure-shared-folders.ps1','connect-shared-folders.ps1','apply-shared-folders.ps1','retire-shared-files.ps1','configure-smb-cache.ps1']:shutil.copy2(REPO/'guest'/name,shared/name)
+ helper=REPO/'guest/target/aarch64-pc-windows-msvc/release/perpendicular-shared-folders.exe'
+ shutil.copy2(helper,guest)
+ shutil.copy2(helper,shared)
  for name in ['virtiofs-drivers.json','install-shared-downloads.ps1','redirect-shared-downloads.ps1']:
   file=guest/name
   if file.exists():file.unlink()

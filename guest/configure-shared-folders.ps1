@@ -14,8 +14,9 @@ $definitions=@{
  videos=@('18989B1D-99B5-455B-841C-AB7C74E4DDFC','Videos','PerpendicularFolderVideos')
 }
 $definition=$definitions[$Folder];$id=[Guid]$definition[0];$remote='\\10.0.2.4\'+$definition[1]
-Add-Type -AssemblyName System.ServiceProcess
-Add-Type @'
+if(-not ('SharedFolderNative' -as [type])){
+ Add-Type -AssemblyName System.ServiceProcess
+ Add-Type @'
 using System;using System.Text;using System.ComponentModel;using System.Runtime.InteropServices;
 public static class SharedFolderNative {
 [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern bool CreateSymbolicLink(string link,string target,uint flags);
@@ -74,6 +75,7 @@ static bool OwnedLink(string path,string remote,bool remove) {
 }
 
 '@
+}
 function Read-Known([uint32]$flags){
  $pointer=[IntPtr]::Zero;$hr=[SharedFolderNative]::SHGetKnownFolderPath([ref]$id,$flags,[IntPtr]::Zero,[ref]$pointer)
  if($hr -ne 0){throw "Cannot resolve Windows folder: $hr"}
