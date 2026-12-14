@@ -1,0 +1,13 @@
+{
+  "stateVersion": 1,
+  "stateName": "virtio-gpu/neptune",
+  "environment": "PERP_NEPTUNE_VMSTATE",
+  "rendererGraphVersion": 2,
+  "rendererHeader": "61499f8a5e33ffba06eb6ff5fc46089f036322144154d4d0a67ff28ec1e25689",
+  "rendererVersionHeader": "bea8c6c3b5f6509840d7365bfd0a6bb1d9671118e38da04464a419372faa97fb",
+  "sources": {
+    "hw/display/virtio-gpu-base.c": "386df0112fcd3e7fb42e93da53af641325aa90093ccf482b1d5b1721b80347ff",
+    "hw/display/virtio-gpu-gl.c": "ead84236ae76c5475fb225e9accd88a0e27b35a8a35dab4bf87785d9c3a34af8",
+    "hw/display/virtio-gpu-virgl.c": "178633b8ed9ae613dc17752bfbe1dceb72a5111e5b5ac7467585afdfd4c2f865"
+  }
+}

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build a QEMU checkpoint candidate with a software display for local testing."""
+"""Build a local QEMU candidate for persistent VM checkpoints."""
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -107,6 +108,58 @@ def build_hvf_memory(run, link, source, quiesce, out):
     return {**pins, 'patchSHA': digest(patch)}
 
 
+def build_neptune(run, commands, link, source, installed, runtime, out, args):
+    pins = json.loads((REPO / 'memory/qemu/neptune-checkpoint.json').read_text())
+    renderer = args.neptune_renderer.resolve(strict=True)
+    renderer_pins = json.loads((REPO / 'graphics/renderer/restore-drained-ring.json').read_text())
+    receipt = json.loads((renderer / 'receipt.json').read_text())
+    patches = ('restore-drained-ring.patch', 'restore-d3d11-texture.patch',
+               'capture-neptune-rings.patch', 'checkpoint-d3d11-targets.patch',
+               'checkpoint-d3d11-draw.patch')
+    expected_patches = {name: digest(REPO / 'graphics/renderer' / name) for name in patches}
+    if (receipt['d3d11_state_version'] != pins['rendererGraphVersion'] or
+            receipt['verified_draw_fixture'] != renderer_pins['shader_fixture'] or
+            receipt['patches'] != expected_patches):
+        raise ValueError('The renderer receipt lacks the qualified Neptune draw checkpoint')
+    header_dir = renderer / 'source/src'
+    generated = args.virgl_generated_include.resolve(strict=True)
+    if (digest(header_dir / 'virglrenderer.h') != pins['rendererHeader'] or
+            digest(generated / 'virgl-version.h') != pins['rendererVersionHeader']):
+        raise ValueError('Neptune renderer headers differ from the qualified ABI')
+    for member, key in [('lib/libvirglrenderer.1.dylib', 'library'),
+                        ('bin/virgl_render_server', 'server')]:
+        path = renderer / 'Native3D' / member
+        if digest(path) != receipt[key] or digest(installed / member) != receipt['base'][member]:
+            raise ValueError('The candidate and installed renderer do not match the receipt: ' + member)
+        run(['codesign', '--verify', '--strict', path])
+        target = runtime / member
+        if target.is_symlink():
+            target.unlink()
+        target.symlink_to(path)
+
+    reference_lib = str(installed / 'lib/libvirglrenderer.1.dylib')
+    if link.count(reference_lib) != 1:
+        raise ValueError('Unexpected VirGL library in the QEMU link receipt')
+    link[link.index(reference_lib)] = str(runtime / 'lib/libvirglrenderer.1.dylib')
+    patch = REPO / 'memory/qemu/neptune-checkpoint.patch'
+    staged = out / 'neptune'
+    for name, expected in pins['sources'].items():
+        original = source / name
+        if digest(original) != expected:
+            raise ValueError('Different QEMU graphics source: ' + name)
+        target = staged / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original, target)
+    run(['patch', '--batch', '--forward', '-p1', '-i', patch], cwd=staged)
+    options = ['-I' + str(d) for d in (header_dir, generated, args.epoxy_include.resolve(strict=True),
+                                       args.egl_include.resolve(strict=True))]
+    options += ['-iquote', str(staged / 'hw/display'), '-iquote', str(source / 'hw/display')]
+    for name in pins['sources']:
+        compile_object(run, commands, link, source / name, staged / name, options)
+    return {**pins, 'patchSHA': digest(patch), 'rendererLibrary': receipt['library'],
+            'rendererServer': receipt['server']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ('source', 'build', 'link-receipt', 'reference-app', 'output'):
@@ -116,7 +169,15 @@ def main():
                         help='Include the opt-in Perpendicular NVMe checkpoint backport')
     parser.add_argument('--memory-quiesce-build', type=Path,
                         help='Include HVF checkpoints using the retained memory quiesce build')
+    parser.add_argument('--neptune-renderer', type=Path,
+                        help='Use a qualified rebuild-neptune-ring.py output')
+    parser.add_argument('--virgl-generated-include', type=Path)
+    parser.add_argument('--egl-include', type=Path)
     args = parser.parse_args()
+    if args.neptune_renderer and not all((args.epoxy_include, args.egl_include,
+                                         args.virgl_generated_include)):
+        parser.error('--neptune-renderer requires --epoxy-include, --egl-include and '
+                     '--virgl-generated-include')
     build = args.build.resolve(strict=True)
     source = args.source.resolve(strict=True)
     framebuffer = source / SOURCE_FILE
@@ -140,14 +201,20 @@ def main():
     fixture = out / 'Contents'
     runtime = fixture / 'Resources/Native3D'
     (runtime / 'bin').mkdir(parents=True)
-    (runtime / 'lib').symlink_to(native / 'lib', target_is_directory=True)
+    runtime_lib = runtime / 'lib'
+    if args.neptune_renderer:
+        runtime_lib.mkdir()
+        for path in (native / 'lib').iterdir():
+            (runtime_lib / path.name).symlink_to(path)
+    else:
+        runtime_lib.symlink_to(native / 'lib', target_is_directory=True)
     (fixture / 'Frameworks').symlink_to(reference / 'Frameworks', target_is_directory=True)
 
-    def run(command, cwd=build):
+    def run(command, cwd=build, env=None):
         with (out / 'build.log').open('ab') as log:
             log.write((shlex.join(map(str, command)) + '\n').encode())
             log.flush()
-            result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=log)
+            result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=log)
             if result.returncode:
                 log.write(result.stdout)
         if result.returncode:
@@ -191,6 +258,9 @@ def main():
     if args.memory_quiesce_build:
         hvf_memory = build_hvf_memory(
             run, link, source, args.memory_quiesce_build.resolve(strict=True), out)
+    neptune = None
+    if args.neptune_renderer:
+        neptune = build_neptune(run, commands, link, source, native, runtime, out, args)
     candidate = runtime / 'bin/qemu-system-aarch64'
     relink(link, candidate)
     run(['codesign', '--verify', '--strict', candidate])
@@ -225,6 +295,16 @@ def main():
         if not required <= symbols:
             raise ValueError('Candidate is missing HVF checkpoint state handlers')
         result['hvfMemory'] = hvf_memory
+    if neptune:
+        gl_state = out / 'neptune-vmstate.json'
+        run([candidate, '-L', reference / 'Resources/QEMU/share/qemu',
+             '-machine', 'virt', '-display', 'none', '-dump-vmstate', gl_state],
+            env={**os.environ, neptune['environment']: '1'})
+        gl_schema = json.loads(gl_state.read_text())['virtio-gpu-gl-device']['Description']
+        if (gl_schema['name'] != neptune['stateName'] or
+                gl_schema['version_id'] != neptune['stateVersion']):
+            raise ValueError('Candidate does not contain the expected Neptune checkpoint state')
+        result['neptune'] = neptune
     (out / 'receipt.json').write_text(json.dumps(result, indent=2) + '\n')
     print(candidate)
 

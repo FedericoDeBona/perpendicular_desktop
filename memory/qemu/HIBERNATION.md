@@ -91,6 +91,39 @@ ancora nelle code sono eseguite quando la VM torna in esecuzione. La prova
 copre la memoria dinamica con QEMU HVF. La verifica 3D resta aperta.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-della-memoria-dinamica-hvf)
 
+## Checkpoint accelerato Neptune in una VM di prova
+
+La [patch QEMU](neptune-checkpoint.patch) aggiunge lo stato
+`virtio-gpu/neptune` versione 1 con i contesti Neptune, il contenuto e la
+posizione PCI dei blob SHM, i cursori delle code e delle risposte e il grafo
+D3D11 del renderer. I worker vengono parcheggiati durante la lettura delle
+risorse e riabilitati anche in caso di rifiuto. Il nuovo QEMU ricrea le
+mappature e il grafo prima di ricollegare i ring e riprendere la CPU.
+Lo stato è limitato a `mode=cpr-reboot` sullo stesso host.
+[Riferimento CPR](https://www.qemu.org/docs/master/devel/migration/CPR.html#cpr-reboot)
+
+Al comando di build aggiungi `--neptune-renderer` con l'output della
+[ricetta del renderer](../../graphics/renderer/README.md#ricostruzione-e-verifica)
+qualificata con la prova draw, `--virgl-generated-include` con la directory
+di build che contiene `virgl-version.h`, `--epoxy-include` con gli header
+GL ed EGL di libepoxy e `--egl-include` con gli header di piattaforma EGL.
+Su questo Mac sono stati usati gli header libepoxy 1.5.10, commit
+`c84bc9459357a40e46e2fec0408d04fbdde2c973`. Il generatore
+`src/gen_dispatch.py --header --no-source --outputdir=include/epoxy
+registry/egl.xml registry/gl.xml` produce gli header mancanti.
+La ricetta valida i [pin QEMU e dell'ABI](neptune-checkpoint.json), i digest
+della coppia renderer/server e lo schema VMState.
+
+Nel profilo di prova, imposta `PERP_NEPTUNE_VMSTATE=1`,
+`PERP_NEPTUNE_CHECKPOINT_D3D11=1` e `RENDER_SERVER_EXEC_PATH` con il worker
+della candidata in entrambi i processi QEMU. Una coda in attesa, lo scanout
+attivo, un cursore grafico o una risorsa estranea al formato fanno fallire
+il salvataggio. La prova copre il rendering fuori schermo con
+`virtio-ramfb-gl` e memoria condivisa attraverso il BAR PCI.
+Per la VM principale restano da riprendere le risorse condivise, lo scanout
+del desktop Windows e gli oggetti D3D11 che il formato attuale rifiuta.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--checkpoint-qemu-di-un-contesto-neptune-attivo)
+
 ## Esperimenti storici con Windows S4
 
 La patch seguente è una candidata per la ripresa interna a Windows. Le
