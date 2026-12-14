@@ -18,6 +18,7 @@ enum {
    view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
    sampler_id = 51, sampler_slot = 5, rasterizer_id = 53, video_device_id = 55, video_context_id = 59,
    buffer_id = 57, constant_slot = 3,
+   sample_texture_id = 61, shader_view_id = 63, shader_view_slot = 6,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -131,6 +132,35 @@ append64(uint8_t **cursor, uint64_t value)
 }
 
 static void
+create_probe_texture(uint64_t texture)
+{
+   uint64_t words[24] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append64(&cursor, 1); /* pDesc present */
+   append32(&cursor, tex_width);
+   append32(&cursor, tex_height);
+   append32(&cursor, 1); /* mip levels */
+   append32(&cursor, 1); /* array size */
+   append32(&cursor, DXGI_FORMAT_B8G8R8A8_UNORM);
+   append32(&cursor, 1); /* sample count */
+   append32(&cursor, 0); /* sample quality */
+   append32(&cursor, D3D11_USAGE_DEFAULT);
+   append32(&cursor, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+   append32(&cursor, 0); /* CPU access */
+   append32(&cursor, 0); /* misc flags */
+   append64(&cursor, 0); /* pInitialData absent */
+   append64(&cursor, texture);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateTexture2D),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
 create_device(bool create_texture)
 {
    /* Use the same Wire2 commands and guest-minted ids as Neptune clients. */
@@ -153,30 +183,8 @@ create_device(bool create_texture)
    };
    submit(base, header->cmd_size);
 
-   if (!create_texture)
-      return;
-
-   cursor = base + sizeof(*header);
-   append64(&cursor, 1); /* pDesc present */
-   append32(&cursor, tex_width);
-   append32(&cursor, tex_height);
-   append32(&cursor, 1); /* mip levels */
-   append32(&cursor, 1); /* array size */
-   append32(&cursor, DXGI_FORMAT_B8G8R8A8_UNORM);
-   append32(&cursor, 1); /* sample count */
-   append32(&cursor, 0); /* sample quality */
-   append32(&cursor, D3D11_USAGE_DEFAULT);
-   append32(&cursor, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-   append32(&cursor, 0); /* CPU access */
-   append32(&cursor, 0); /* misc flags */
-   append64(&cursor, 0); /* pInitialData absent */
-   append64(&cursor, texture_id);
-   *header = (struct npt_command_header){
-      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
-                              NPT_METHOD_ID3D11Device_CreateTexture2D),
-      .object_id = device_id, .cmd_size = cursor - base,
-   };
-   submit(base, header->cmd_size);
+   if (create_texture)
+      create_probe_texture(texture_id);
 }
 
 #define CONTEXT_CMD(method) NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceContext, \
@@ -723,6 +731,56 @@ expect_constant_buffer(uint8_t *bytes)
    release_object(buffer_id);
 }
 
+static void
+create_bound_shader_view(uint8_t *bytes)
+{
+   create_probe_texture(sample_texture_id);
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append64(&cursor, sample_texture_id);
+   append64(&cursor, 0);
+   append64(&cursor, shader_view_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateShaderResourceView),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+   request_interface(bytes, shader_view_id, shader_view_id,
+                     &NPT_IID_ID3D11ShaderResourceView1, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1);
+
+   cursor = base + sizeof(*header);
+   append32(&cursor, shader_view_slot);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, shader_view_id);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(PSSetShaderResources), .object_id = immediate_id,
+      .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+expect_shader_view(uint8_t *bytes)
+{
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append32(&cursor, shader_view_slot);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, shader_view_id + 100);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(PSGetShaderResources), .cmd_flags = NPT_CMD_FLAG_REPLY,
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   expect_interface_reply(bytes, base, header->cmd_size, sizeof(uint64_t),
+                          shader_view_id, shader_view_id, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1);
+   release_object(shader_view_id);
+}
+
 struct texture_update {
    struct npt_cmd_resource_update command;
    uint32_t texels[texel_count];
@@ -903,6 +961,7 @@ int main(int argc, char **argv)
                               NPT_OBJECT_TYPE_ID3D11VIDEODEVICE);
             request_interface(bytes, immediate_id, video_context_id, &NPT_IID_ID3D11VideoContext,
                               NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
+            create_bound_shader_view(bytes);
             create_bound_buffer();
             create_bound_sampler();
             create_bound_rasterizer();
@@ -1003,7 +1062,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 11 : 4) ||
+         if (state.graph.object_count != (draw ? 13 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes)) {
             fprintf(stderr, "Captured %u graph objects in %llu bytes\n",
                     state.graph.object_count, (unsigned long long)state.graph.state_size);
@@ -1058,6 +1117,7 @@ int main(int argc, char **argv)
          if (draw) {
             expect_device3_context(bytes);
             expect_constant_buffer(bytes);
+            expect_shader_view(bytes);
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
          }
@@ -1133,13 +1193,14 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 11 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 13 || state.graph.state_size != original_size)
                return 32;
             expect_buffer_bytes(graph_memory, state.graph.state_size);
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
             puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
             puts("draw-restore: Device3 returned the original immediate Context3 identity");
             puts("draw-restore: constant buffer binding and bytes survived in the resumed worker");
+            puts("draw-restore: original shader resource view identity survived in its pixel stage slot");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }

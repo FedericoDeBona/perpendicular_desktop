@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa delle viste degli shader Direct3D
+
+- **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-shader-views.patch) porta il grafo D3D11 alla versione 9 con viste 2D e binding delle shader resource nei sei stadi. QEMU `011ecb41…`, renderer `1d2ff0f7…`, server `72410b6c…`.
+- **Prova mirata, PASS circoscritto.** Il worker ricreato restituisce lo stesso ID della vista estesa dallo slot del pixel shader. Il draw sulla coda ripresa cambia i pixel attesi e la cattura successiva conserva il grafo e il buffer.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot, il documento di prova non salvato e il programma D3D11 attivi, il contesto 61 enumera 100 oggetti su 103. Il totale cresce di due, pari alle due viste shader resource rilevate. Il grafo rimanente viene rifiutato in 13,433 s. Le ricevute e i log essenziali sono conservati localmente in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Ripresa dei buffer Direct3D
 
 - **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-buffers.patch) porta il grafo D3D11 alla versione 8. QEMU `ba34bb1a…`, renderer `8ed9a54f…`, server `f4963b7e…`. Nel grafo entrano descrittore e contenuto dei buffer, slot vertex/index/constant e intervalli dei constant buffer per i contesti D3D11.1.

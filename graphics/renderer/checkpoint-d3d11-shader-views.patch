@@ -1,0 +1,266 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index bf5c476..0d5e6e1 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -44,4 +44,5 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11TEXTURE2D,
+    NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1,
++   NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+    NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11BUFFER,
+@@ -59,8 +60,17 @@ npt_d3d11_base_type(uint32_t type)
+    case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3: return NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT;
+    case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1: return NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW;
++   case NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1: return NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW;
+    default: return type;
+    }
+ }
+ 
++static bool
++npt_d3d11_is_texture_view(uint32_t type)
++{
++   const uint32_t base = npt_d3d11_base_type(type);
++   return base == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ||
++          base == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW;
++}
++
+ static bool
+ npt_d3d11_is_shader(uint32_t type)
+@@ -172,9 +182,11 @@ npt_d3d11_write_payload(uint8_t *payload, uint64_t capacity, uint64_t *offset,
+    .get_buffer_range = NPT_VTBL_ID3D11DeviceContext1_ ## stage ## GetConstantBuffers1, \
+    .set_buffer_range = NPT_VTBL_ID3D11DeviceContext1_ ## stage ## SetConstantBuffers1, \
++   .get_view = NPT_VTBL_ID3D11DeviceContext_ ## stage ## GetShaderResources, \
++   .set_view = NPT_VTBL_ID3D11DeviceContext_ ## stage ## SetShaderResources, \
+ }
+ 
+ static const struct {
+    unsigned get_sampler, set_sampler, get_buffer, set_buffer;
+-   unsigned get_buffer_range, set_buffer_range;
++   unsigned get_buffer_range, set_buffer_range, get_view, set_view;
+ } npt_d3d11_stages[] = {
+    NPT_D3D11_STAGE(VS), NPT_D3D11_STAGE(HS), NPT_D3D11_STAGE(DS),
+@@ -185,4 +197,6 @@ static const struct {
+ typedef uint32_t npt_d3d11_samplers[ARRAY_SIZE(npt_d3d11_stages)]
+                                   [D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
++typedef uint32_t npt_d3d11_shader_views[ARRAY_SIZE(npt_d3d11_stages)]
++                                      [D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
+ 
+ struct npt_d3d11_buffer_bindings {
+@@ -308,4 +322,27 @@ npt_d3d11_capture_buffer_bindings(struct hash_table *indices, ID3D11DeviceContex
+ }
+ 
++static bool
++npt_d3d11_capture_shader_views(struct hash_table *indices, ID3D11DeviceContext *context,
++                                npt_d3d11_shader_views bound)
++{
++   bool ok = true;
++
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_stages); stage++) {
++      ID3D11ShaderResourceView *views[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {0};
++      PFN_ID3D11DeviceContext_PSGetShaderResources get = NPT_COM_VTBL_FUNC(
++         PFN_ID3D11DeviceContext_PSGetShaderResources, npt_com_vtable(context),
++         npt_d3d11_stages[stage].get_view);
++      get(context, 0, ARRAY_SIZE(views), views);
++      for (unsigned slot = 0; slot < ARRAY_SIZE(views); slot++) {
++         bound[stage][slot] = npt_d3d11_saved_index(indices, views[slot]);
++         if (views[slot]) {
++            ok = bound[stage][slot] && ok;
++            npt_com_release(views[slot]);
++         }
++      }
++   }
++   return ok;
++}
++
+ static bool
+ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *record,
+@@ -362,8 +399,10 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+    struct npt_d3d11_fixed_bindings fixed = {0};
+    struct npt_d3d11_buffer_bindings buffers = {0};
++   npt_d3d11_shader_views views;
+    return viewport_count <= ARRAY_SIZE(viewports) && scissor_count <= ARRAY_SIZE(scissors) &&
+           npt_d3d11_capture_samplers(indices, object, samplers) &&
+           npt_d3d11_capture_fixed_bindings(indices, object, &fixed) &&
+           npt_d3d11_capture_buffer_bindings(indices, object, &buffers) &&
++          npt_d3d11_capture_shader_views(indices, object, views) &&
+           npt_d3d11_write_payload(payload, capacity, offset, viewports,
+                                   viewport_count * sizeof(*viewports)) &&
+@@ -372,5 +411,6 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+           npt_d3d11_write_payload(payload, capacity, offset, samplers, sizeof(samplers)) &&
+           npt_d3d11_write_payload(payload, capacity, offset, &fixed, sizeof(fixed)) &&
+-          npt_d3d11_write_payload(payload, capacity, offset, &buffers, sizeof(buffers));
++          npt_d3d11_write_payload(payload, capacity, offset, &buffers, sizeof(buffers)) &&
++          npt_d3d11_write_payload(payload, capacity, offset, views, sizeof(views));
+ }
+ 
+@@ -570,4 +610,26 @@ npt_d3d11_capture_buffer(ID3D11Buffer *buffer, ID3D11Device *device,
+ }
+ 
++static bool
++npt_d3d11_capture_shader_view(void *object, struct npt_d3d11_record *record)
++{
++   if (record->type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1) {
++      D3D11_SHADER_RESOURCE_VIEW_DESC1 desc;
++      NPT_D3D11_METHOD(object, ID3D11ShaderResourceView1_GetDesc1)(object, &desc);
++      if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
++          desc.Texture2D.MostDetailedMip || desc.Texture2D.PlaneSlice ||
++          desc.Texture2D.MipLevels != 1)
++         return false;
++      record->data.view_format = desc.Format;
++   } else {
++      D3D11_SHADER_RESOURCE_VIEW_DESC desc;
++      NPT_D3D11_METHOD(object, ID3D11ShaderResourceView_GetDesc)(object, &desc);
++      if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
++          desc.Texture2D.MostDetailedMip || desc.Texture2D.MipLevels != 1)
++         return false;
++      record->data.view_format = desc.Format;
++   }
++   return true;
++}
++
+ static bool
+ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+@@ -587,5 +649,5 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
+-   if (type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW) {
++   if (npt_d3d11_is_texture_view(type)) {
+       ID3D11Resource *texture = NULL;
+       D3D11_RENDER_TARGET_VIEW_DESC desc;
+@@ -597,4 +659,7 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+           records[record->parent - 1].type != NPT_OBJECT_TYPE_ID3D11TEXTURE2D)
+          return false;
++      if (type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW)
++         return npt_d3d11_capture_shader_view(object, record);
++
+       if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1) {
+          D3D11_RENDER_TARGET_VIEW_DESC1 extended;
+@@ -733,5 +798,5 @@ npt_d3d11_pipeline_bytes(const struct npt_d3d11_record *record)
+           record->data.pipeline.scissors * sizeof(D3D11_RECT) +
+           sizeof(npt_d3d11_samplers) + sizeof(struct npt_d3d11_fixed_bindings) +
+-          sizeof(struct npt_d3d11_buffer_bindings);
++          sizeof(struct npt_d3d11_buffer_bindings) + sizeof(npt_d3d11_shader_views);
+ }
+ 
+@@ -819,4 +884,38 @@ npt_d3d11_restore_interface(void *object, const GUID *iid)
+ }
+ 
++static void *
++npt_d3d11_restore_shader_view(const struct npt_d3d11_record *record, ID3D11Resource *resource)
++{
++   ID3D11Device *device = NULL;
++   NPT_D3D11_METHOD(resource, ID3D11DeviceChild_GetDevice)(resource, &device);
++   if (!device)
++      return NULL;
++
++   if (record->type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1) {
++      void *device3 = npt_d3d11_restore_interface(device, &NPT_IID_ID3D11Device3);
++      if (!device3)
++         return NULL;
++      const D3D11_SHADER_RESOURCE_VIEW_DESC1 desc = {
++         .Format = record->data.view_format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
++         .Texture2D.MipLevels = 1,
++      };
++      ID3D11ShaderResourceView1 *view = NULL;
++      const HRESULT hr = NPT_D3D11_METHOD(device3, ID3D11Device3_CreateShaderResourceView1)(
++         device3, resource, &desc, &view);
++      npt_com_release(device3);
++      return NPT_FAILED(hr) ? NULL : view;
++   }
++
++   const D3D11_SHADER_RESOURCE_VIEW_DESC desc = {
++      .Format = record->data.view_format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
++      .Texture2D.MipLevels = 1,
++   };
++   ID3D11ShaderResourceView *view = NULL;
++   const HRESULT hr = NPT_D3D11_METHOD(device, ID3D11Device_CreateShaderResourceView)(
++      device, resource, &desc, &view);
++   npt_com_release(device);
++   return NPT_FAILED(hr) ? NULL : view;
++}
++
+ static void *
+ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+@@ -916,4 +1015,6 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       return texture;
+    }
++   case NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW:
++      return npt_d3d11_restore_shader_view(record, parent);
+    case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
+       ID3D11RenderTargetView *view = NULL;
+@@ -989,6 +1090,7 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11BLENDSTATE:
+       case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1:
++      case NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW:
+       case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
+-         const uint32_t type = base_type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ?
++         const uint32_t type = npt_d3d11_is_texture_view(base_type) ?
+             NPT_OBJECT_TYPE_ID3D11TEXTURE2D : NPT_OBJECT_TYPE_ID3D11DEVICE;
+          if (!r->parent || r->parent >= i ||
+@@ -1212,4 +1314,34 @@ npt_d3d11_restore_buffer_bindings(const struct npt_d3d11_record *records, void *
+ }
+ 
++static bool
++npt_d3d11_restore_shader_views(const struct npt_d3d11_record *records, void **objects,
++                                ID3D11DeviceContext *context, unsigned count,
++                                uint32_t device, const uint8_t *payload)
++{
++   npt_d3d11_shader_views bound;
++   memcpy(bound, payload, sizeof(bound));
++
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_stages); stage++) {
++      ID3D11ShaderResourceView *views[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {0};
++      for (unsigned slot = 0; slot < ARRAY_SIZE(views); slot++) {
++         uint32_t index = bound[stage][slot];
++         if (!index)
++            continue;
++         if (index > count || records[index - 1].primary != index ||
++             npt_d3d11_base_type(records[index - 1].type) != NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW)
++            return false;
++         const uint32_t texture = records[index - 1].parent;
++         if (!texture || texture >= index || records[texture - 1].parent != device)
++            return false;
++         views[slot] = objects[index - 1];
++      }
++      PFN_ID3D11DeviceContext_PSSetShaderResources set = NPT_COM_VTBL_FUNC(
++         PFN_ID3D11DeviceContext_PSSetShaderResources, npt_com_vtable(context),
++         npt_d3d11_stages[stage].set_view);
++      set(context, 0, ARRAY_SIZE(views), views);
++   }
++   return true;
++}
++
+ static bool
+ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **objects,
+@@ -1257,8 +1389,10 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+       const uint8_t *samplers = payloads[i] + viewport_bytes + scissor_bytes;
+       const uint8_t *fixed = samplers + sizeof(npt_d3d11_samplers);
++      const uint8_t *buffers = fixed + sizeof(struct npt_d3d11_fixed_bindings);
++      const uint8_t *views = buffers + sizeof(struct npt_d3d11_buffer_bindings);
+       if (!npt_d3d11_restore_samplers(records, objects, context, count, r->parent, samplers) ||
+           !npt_d3d11_restore_fixed_bindings(records, objects, context, count, r->parent, fixed) ||
+-          !npt_d3d11_restore_buffer_bindings(records, objects, context, count, r->parent,
+-                                             fixed + sizeof(struct npt_d3d11_fixed_bindings)))
++          !npt_d3d11_restore_buffer_bindings(records, objects, context, count, r->parent, buffers) ||
++          !npt_d3d11_restore_shader_views(records, objects, context, count, r->parent, views))
+          return false;
+       NPT_D3D11_METHOD(context, ID3D11DeviceContext_RSSetViewports)(
+@@ -1375,6 +1509,5 @@ npt_d3d11_prepare(struct npt_context *ctx, struct npt_resource *blob,
+       if (r->primary != i + 1 || (r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
+                                   r->data.texture.imported) ||
+-          (npt_d3d11_base_type(r->type) == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW &&
+-           !plan->objects[r->parent - 1]))
++          (npt_d3d11_is_texture_view(r->type) && !plan->objects[r->parent - 1]))
+          continue;
+       plan->payloads[i] = plan->bytes + offset;
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 6264c80..744ce9d 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 8u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 9u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
