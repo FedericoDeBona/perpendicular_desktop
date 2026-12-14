@@ -67,6 +67,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private var desktopFailedTarget:DesktopDisplayTarget?
     private var awaitingInitialGuest=false
     private var guestContactEstablished=false
+    private var savedSessionReadyToQuit=false
 
     func applicationDidFinishLaunching(_ notification:Notification){
         let window=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:640),
@@ -145,6 +146,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showMainWindow();return false}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        if savedSessionReadyToQuit {return .terminateNow}
         guard let machine else{return .terminateNow}
         if terminationPending {return .terminateLater}
         guard machineOperation == nil,!restarting else{return .terminateCancel}
@@ -584,6 +586,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
                 try await machine.saveSession()
                 self.acceptMachineState(.stopped)
                 self.machineOperation=nil
+                self.savedSessionReadyToQuit=true
                 NSApp.terminate(self)
             }catch {
                 self.acceptMachineState(await machine.observedState())

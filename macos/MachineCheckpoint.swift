@@ -122,7 +122,9 @@ struct MachineCheckpoint: Sendable {
         var stopped = false
         var quitting = false
         do {
-            _ = try command("migrate-set-parameters", pid: pid, arguments: ["mode": "cpr-reboot"])
+            _ = try command("migrate-set-parameters", pid: pid, arguments: [
+                "mode": "cpr-reboot", "max-bandwidth": 1_073_741_824,
+            ])
             let migration = try command("query-migrate", pid: pid)
             if let blockers = migration["blocked-reasons"] as? [String], !blockers.isEmpty {
                 throw Self.failure(blockers.joined(separator: "\n"))
