@@ -1,5 +1,13 @@
 # Diario delle verifiche
 
+<a id="registrazioni-eventi-direct3d"></a>
+## 14 dicembre — Registrazioni di eventi Direct3D nel checkpoint
+
+- **Rifiuto nella main.** Alle 17:59:51 il contesto Neptune 193 ha registrato `proxies 1 waiting 0` e ha restituito `-22`. QEMU ha mostrato il rifiuto generico del campo Neptune. Bundle e binari del runtime effettivo coincidevano con la ricetta v21. Il log mostra ulteriore attività grafica dopo il rifiuto e l'uscita della VM alle 18:00. Al riscontro la cartella di checkpoint era assente.
+- **Implementazione e prova mirata.** Versione v22 del grafo Direct3D, patch e pin verificati dal packaging. Conserva token e conteggio delle registrazioni se non ci sono riferimenti attivi e il proxy non è mai stato consegnato al backend. Il test registra due riferimenti, riprende in un nuovo worker, ne rilascia uno e verifica il token e il conteggio nel checkpoint successivo. Superate anche le prove precedenti su anelli, oggetti e rendering. Il primo tentativo di compilare la nuova prova ha rilevato un argomento const incompatibile ed è stato corretto.
+- **Distribuzione.** Installato il bundle canonico firmato con QEMU, server e libreria Neptune v22. Il primo confronto ha rilevato una differenza nel binario frontend di staging. Ripreso il frontend dalla canonica prima di firmare e installare. Nessuna copia della VM.
+- **Verifica nella main.** Nuovo avvio con Secure Boot, runtime effettivo uguale al bundle e hash dei sei componenti delle cartelle confermati dentro Windows. Con ⌘Q e Invio, il checkpoint ha scritto 3.475.071.195 byte e sono terminati frontend, QEMU, TPM e worker. Riapertura con QMP completed e video 3D nativo. Il documento non salvato ha accettato nuovo testo nello stesso processo e lo stesso processo Direct3D ha prodotto un nuovo frame. Rimossi dalla sessione i due processi di prova. Il carico originale delle 17:59 non era più attivo. Windows lasciato aperto.
+
 <a id="uscita-con-scelta"></a>
 ## 14 dicembre — Uscita con scelta da ⌘Q nella main
 

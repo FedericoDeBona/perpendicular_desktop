@@ -1219,6 +1219,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — evento Direct3D registrato nel contesto 193.** Il salvataggio delle 17:59 ha trovato un proxy e nessuna attesa in lista. Il renderer v22 supporta le registrazioni mai consegnate al backend. Il ciclo con il carico di prova è riuscito. Resta da qualificare il carico originale e il comportamento quando un evento ha ancora notifiche host. [Evidenza](VERIFICATION.md#registrazioni-eventi-direct3d)
+
 **14 dicembre — uscita da ⌘Q aggiornata nella main.** Rimosso l'avviso obsoleto che negava la disponibilità del salvataggio. La prima prova ha lasciato il frontend aperto a stato già scritto. Il pannello ora si chiude prima della richiesta finale di uscita. Verificati uscita autonoma, ripresa con video nativo e successiva sospensione dal menu. Resta aperto il ciclo con spegnimento fisico del Mac. [Evidenza](VERIFICATION.md#uscita-con-scelta)
 
 **14 dicembre — correzione v21 verificata nella main.** Il compositore ha salvato due texture dopo il rilascio del loro export. Il ciclo dal menu ha ripreso documento e Direct3D nell’app principale. Un secondo salvataggio dalla sessione ripresa è confermato su disco. Rimane il caricamento dopo spegnimento e riaccensione del Mac. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)

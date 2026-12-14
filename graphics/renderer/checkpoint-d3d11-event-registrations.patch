@@ -1,0 +1,254 @@
+diff --git a/src/neptune/npt_event.h b/src/neptune/npt_event.h
+--- a/src/neptune/npt_event.h
++++ b/src/neptune/npt_event.h
+@@ -38,6 +38,8 @@
+     * doesn't hit EBADF and the in-flight dup_fd can still observe
+     * the signal. */
+    uint32_t refcount;
++   uint32_t registrations;
++   bool handed_to_backend;
+ };
+
+ struct npt_event_pending_arm {
+@@ -79,6 +81,19 @@
+    uint64_t fence_id;
+ };
+
++/* Serialized registrations contain guest tokens and counts only. */
++#define NPT_EVENT_CHECKPOINT_MAX 4096u
++struct npt_event_checkpoint_record {
++   uint64_t token;
++   uint32_t registrations;
++   uint32_t reserved;
++};
++
++bool npt_event_capture_registrations(struct npt_context *ctx, uint8_t *data,
++                                     uint64_t capacity, uint32_t *count);
++bool npt_event_restore_registrations(struct npt_context *ctx, const uint8_t *data,
++                                     uint32_t count);
++
+ bool npt_event_init(struct npt_context *ctx);
+ void npt_event_fini(struct npt_context *ctx);
+
+diff --git a/src/neptune/npt_event.c b/src/neptune/npt_event.c
+--- a/src/neptune/npt_event.c
++++ b/src/neptune/npt_event.c
+@@ -305,11 +305,15 @@
+    pr->token    = token;
+    pr->proxy    = hfd;
+    pr->refcount = initial_refcount;
++   pr->registrations = initial_refcount;
+    /* Key points into pr->token so the hash key stays valid for pr's
+     * lifetime. */
+-   _mesa_hash_table_insert_pre_hashed(ctx->event_proxies,
+-                                      tok_hash(&pr->token),
+-                                      &pr->token, pr);
++   if (!_mesa_hash_table_insert_pre_hashed(ctx->event_proxies,
++                                            tok_hash(&pr->token), &pr->token, pr)) {
++      event_fd_destroy(&pr->proxy);
++      free(pr);
++      return NULL;
++   }
+    return pr;
+ }
+
+@@ -323,6 +327,7 @@
+    struct npt_event_proxy *pr = lookup_locked(ctx, token);
+    if (pr) {
+       pr->refcount++;
++      pr->registrations++;
+       mtx_unlock(&ctx->event_mutex);
+       return;
+    }
+@@ -567,10 +572,80 @@
+       mtx_unlock(&ctx->event_mutex);
+       return;
+    }
+-   npt_event_proxy_unref_locked(ctx, e->data, e);
++   struct npt_event_proxy *pr = e->data;
++   if (pr->registrations) {
++      pr->registrations--;
++      npt_event_proxy_unref_locked(ctx, pr, e);
++   }
++   mtx_unlock(&ctx->event_mutex);
++}
++
++bool
++npt_event_capture_registrations(struct npt_context *ctx, uint8_t *data,
++                                uint64_t capacity, uint32_t *count)
++{
++   mtx_lock(&ctx->event_mutex);
++   const unsigned entries = _mesa_hash_table_num_entries(ctx->event_proxies);
++   const bool waiting = !list_is_empty(&ctx->event_pending_arms) ||
++                        !list_is_empty(&ctx->event_pending_fences);
++   bool ok = !waiting && entries <= NPT_EVENT_CHECKPOINT_MAX &&
++             entries <= capacity / sizeof(struct npt_event_checkpoint_record);
++   if (ok) {
++      hash_table_foreach(ctx->event_proxies, entry) {
++         const struct npt_event_proxy *pr = entry->data;
++         /* A handle given to the backend may still receive a notification.
++          * Record only registrations with no host-side users or signals. */
++         if (!pr->registrations || pr->refcount != pr->registrations ||
++             pr->handed_to_backend) {
++            ok = false;
++            break;
++         }
++         const struct npt_event_checkpoint_record record = {
++            .token = pr->token, .registrations = pr->registrations,
++         };
++         memcpy(data, &record, sizeof(record));
++         data += sizeof(record);
++      }
++   }
++   if (ok)
++      *count = entries;
++   else
++      npt_log("D3D11 checkpoint refused event state proxies %u waiting %u", entries, waiting);
+    mtx_unlock(&ctx->event_mutex);
++   return ok;
+ }
+
++bool
++npt_event_restore_registrations(struct npt_context *ctx, const uint8_t *data,
++                                 uint32_t count)
++{
++   mtx_lock(&ctx->event_mutex);
++   if (_mesa_hash_table_num_entries(ctx->event_proxies) ||
++       !list_is_empty(&ctx->event_pending_arms) || !list_is_empty(&ctx->event_pending_fences)) {
++      mtx_unlock(&ctx->event_mutex);
++      return false;
++   }
++   uint32_t restored = 0;
++   for (; restored < count; restored++) {
++      struct npt_event_checkpoint_record record;
++      memcpy(&record, data + restored * sizeof(record), sizeof(record));
++      if (!record.token || !record.registrations || record.reserved ||
++          lookup_locked(ctx, record.token) ||
++          !event_proxy_create_locked(ctx, record.token, record.registrations))
++         break;
++   }
++   if (restored != count) {
++      hash_table_foreach(ctx->event_proxies, entry) {
++         struct npt_event_proxy *pr = entry->data;
++         _mesa_hash_table_remove(ctx->event_proxies, entry);
++         event_fd_destroy(&pr->proxy);
++         free(pr);
++      }
++   }
++   mtx_unlock(&ctx->event_mutex);
++   return restored == count;
++}
++
+ int
+ npt_event_pop_arm_or_park_fence(struct npt_context *ctx, uint32_t ring_idx,
+                                 uint64_t fence_id,
+@@ -710,6 +785,7 @@
+    struct npt_event_proxy *pr = lookup_locked(ctx, token);
+    void *ret = pr ? event_fd_signal_handle(&pr->proxy) : NULL;
+    if (pr) {
++      pr->handed_to_backend = true;
+       if (event_cmd_pins.count < NPT_EVENT_MAX_PINS_PER_CMD) {
+          pr->refcount++;
+          event_cmd_pins.pr[event_cmd_pins.count++] = pr;
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -20,7 +20,7 @@
+ struct npt_d3d11_image {
+    uint32_t magic, version, count, attachments;
+    uint64_t byte_count;
+-   uint32_t raw_exports, reserved;
++   uint32_t raw_exports, event_registrations;
+ };
+
+ struct npt_d3d11_raw_export {
+@@ -1003,16 +1003,6 @@
+ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+                   struct virgl_renderer_neptune_d3d11_checkpoint *request)
+ {
+-   mtx_lock(&ctx->event_mutex);
+-   const unsigned proxies = _mesa_hash_table_num_entries(ctx->event_proxies);
+-   const bool waiting = !list_is_empty(&ctx->event_pending_arms) ||
+-                        !list_is_empty(&ctx->event_pending_fences);
+-   mtx_unlock(&ctx->event_mutex);
+-   if (proxies || waiting) {
+-      npt_log("D3D11 checkpoint refused event state proxies %u waiting %u", proxies, waiting);
+-      return false;
+-   }
+-
+    const uint32_t count = ctx->object_table->entries;
+    uint64_t bytes = sizeof(struct npt_d3d11_image) + (uint64_t)count *
+                     sizeof(struct npt_d3d11_record);
+@@ -1067,6 +1057,12 @@
+          npt_log("D3D11 checkpoint %s %u raw exports alongside %u texture exports",
+                  ok ? "captured" : "refused", raw_exports, exports);
+       }
++   }
++   uint32_t event_registrations = 0;
++   if (ok) {
++      ok = npt_event_capture_registrations(ctx, blob->u.data + bytes, blob->size - bytes,
++                                           &event_registrations);
++      bytes += (uint64_t)event_registrations * sizeof(struct npt_event_checkpoint_record);
+    }
+    free(objects);
+    if (indices)
+@@ -1076,7 +1072,7 @@
+    const struct npt_d3d11_image image = {
+       .magic = NPT_D3D11_CHECKPOINT_MAGIC, .version = request->version,
+       .count = count, .attachments = attachment_count, .byte_count = bytes,
+-      .raw_exports = raw_exports,
++      .raw_exports = raw_exports, .event_registrations = event_registrations,
+    };
+    memcpy(blob->u.data, &image, sizeof(image));
+    request->state_size = bytes;
+@@ -1973,10 +1969,12 @@
+    struct npt_d3d11_image image;
+    memcpy(&image, blob->u.data, sizeof(image));
+    if (image.magic != NPT_D3D11_CHECKPOINT_MAGIC ||
+-       (image.version != request->version && image.version != 20) ||
++       (image.version != request->version && image.version != 20 && image.version != 21) ||
+        image.byte_count != capacity || image.count > NPT_D3D11_MAX_OBJECTS ||
+        image.attachments > NPT_D3D11_MAX_ATTACHMENTS ||
+-       image.raw_exports > NPT_D3D11_MAX_ATTACHMENTS || image.reserved ||
++       image.raw_exports > NPT_D3D11_MAX_ATTACHMENTS ||
++       image.event_registrations > NPT_EVENT_CHECKPOINT_MAX ||
++       (image.version < 22 && image.event_registrations) ||
+        (image.attachments && request->phase != VIRGL_RENDERER_NEPTUNE_D3D11_PREPARE))
+       return NULL;
+    const size_t records_bytes = (size_t)image.count * sizeof(struct npt_d3d11_record);
+@@ -2015,7 +2013,8 @@
+          goto fail;
+    }
+    if (!npt_d3d11_restore_raw_exports(ctx, plan->bytes, capacity, &offset, image.raw_exports) ||
+-       offset != capacity)
++       capacity - offset != (uint64_t)image.event_registrations *
++                            sizeof(struct npt_event_checkpoint_record))
+       goto fail;
+
+    for (uint32_t i = 0; i < image.count; i++) {
+@@ -2189,6 +2188,13 @@
+             ident->checkpoint_texture_cookie = plan->cookies[i];
+          }
+       }
++   }
++   if (plan->image.event_registrations) {
++      const size_t size = (size_t)plan->image.event_registrations *
++                          sizeof(struct npt_event_checkpoint_record);
++      if (!npt_event_restore_registrations(ctx, plan->bytes + plan->image.byte_count - size,
++                                           plan->image.event_registrations))
++         goto fail;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+       const struct npt_d3d11_record *r = &plan->records[i];
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -368,7 +368,7 @@
+ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 21u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 22u
+
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
+  * and stops guest submissions. Capture accepts a parked context; restore

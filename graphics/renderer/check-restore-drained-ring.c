@@ -1165,6 +1165,20 @@ freeze_rings(const void *metadata, struct virgl_renderer_neptune_reply_stream_st
    return state;
 }
 
+static void
+probe_event_registration(uint32_t command)
+{
+   /* REGISTER and RELEASE have the same header and one 64-bit token. */
+   struct npt_cmd_register_event event = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_EVENT, command),
+         .cmd_size = sizeof(event),
+      },
+      .event_token = 0x1234,
+   };
+   submit(&event, sizeof(event));
+}
+
 int main(int argc, char **argv)
 {
    if (argc < 3)
@@ -1348,6 +1362,10 @@ int main(int argc, char **argv)
       expect_head(head, end);
       expect_description(bytes, reply_offset + desc_reply_size);
 
+      if (graph && !draw) {
+         probe_event_registration(NPT_TRANSPORT_EVENT_REGISTER);
+         probe_event_registration(NPT_TRANSPORT_EVENT_REGISTER);
+      }
       state.ring_state = freeze_rings(metadata, &state.control_reply);
       if (state.ring_state.head != end || state.ring_state.reply.position != 2 * desc_reply_size ||
           state.control_reply.resource_id != resource_id || state.control_reply.offset != control_offset ||
@@ -1492,6 +1510,8 @@ int main(int argc, char **argv)
       atomic_store(tail, end);
       notify_ring();
       expect_head(head, end);
+      if (graph && !draw)
+         probe_event_registration(NPT_TRANSPORT_EVENT_RELEASE);
       const struct virgl_renderer_neptune_ring_state after = freeze_rings(metadata, &state.control_reply);
       if (after.head != end || after.reply.position != 3 * desc_reply_size ||
           state.control_reply.position != 2 * desc_reply_size)
@@ -1534,6 +1554,20 @@ int main(int argc, char **argv)
             puts("draw-restore: the original hull and domain shaders returned from their restored slots");
             puts("draw-restore: original input layout identity survived in its assembler binding");
          } else {
+            const uint8_t expected[] = {
+               0x34, 0x12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+            };
+            const uint64_t saved_size = state.graph.state_size;
+            check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
+                  "recapture graph after one event release");
+            if (state.graph.state_size < sizeof(expected) ||
+                memcmp((const uint8_t *)graph_memory + state.graph.state_size - sizeof(expected),
+                       expected, sizeof(expected))) {
+               fprintf(stderr, "Restored event token or registration count differs (saved %llu bytes)\n",
+                       (unsigned long long)saved_size);
+               exit(39);
+            }
+            puts("graph-restore: persistent event retains one registration after release");
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }
       } else {
