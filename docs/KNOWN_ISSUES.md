@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — viste su buffer riprese nella prova mirata.** La risorsa della vista 99 è un buffer. Il grafo v11 ricrea il legame al buffer e lo slot shader. Nella verifica successiva Windows rifiuta il contesto 67 dopo aver enumerato 9 oggetti su 14. Tra i tipi mancanti ci sono la fence D3D11, Device5 e Context4. Prossimo passo, ricostruire il valore della fence e le interfacce osservate. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-viste-su-buffer-direct3d)
+
 **14 dicembre — gli input layout superano l’enumerazione Windows.** La candidata riprende il layout e il binding nel nuovo worker. Il contesto 61 supera l’inventario dei 103 oggetti e rifiuta la cattura della vista shader resource 99, tipo 102. Prossimo passo, misurare il layout della vista e la risorsa su cui è aperta. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-degli-input-layout-direct3d)
 
 **14 dicembre — viste degli shader riprese nella prova mirata.** La candidata ricrea la vista 2D sullo stesso oggetto texture e la ricollega allo slot originale. Il contesto Windows 61 passa da 98 a 100 oggetti enumerati su 103. Restano i tre input layout osservati. Prossimo passo, registrare il descrittore e la firma dello shader quando nasce il layout. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-viste-degli-shader-direct3d)

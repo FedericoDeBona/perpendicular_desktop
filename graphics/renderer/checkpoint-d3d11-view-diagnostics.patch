@@ -1,0 +1,50 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 8a737c4..c46cfe4 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -625,6 +625,11 @@ npt_d3d11_capture_shader_view(void *object, struct npt_d3d11_record *record)
+       if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
+           desc.Texture2D.MostDetailedMip || desc.Texture2D.PlaneSlice ||
+-          desc.Texture2D.MipLevels != 1)
++          desc.Texture2D.MipLevels != 1) {
++         npt_log("D3D11 checkpoint refused shader view descriptor dimension %u "
++                 "format %u mip %u levels %u plane %u",
++                 desc.ViewDimension, desc.Format, desc.Texture2D.MostDetailedMip,
++                 desc.Texture2D.MipLevels, desc.Texture2D.PlaneSlice);
+          return false;
++      }
+       record->data.view_format = desc.Format;
+    } else {
+@@ -661,8 +666,30 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+       NPT_D3D11_METHOD(object, ID3D11View_GetResource)(object, &texture);
+       record->parent = npt_d3d11_saved_index(indices, texture);
++      const bool valid = record->parent && record->parent < index &&
++          records[record->parent - 1].type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D;
++      if (!valid) {
++         D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
++         if (texture)
++            NPT_D3D11_METHOD(texture, ID3D11Resource_GetType)(texture, &dimension);
++         npt_log("D3D11 checkpoint refused view backing index %u, type %u, dimension %u",
++                 record->parent, record->parent && record->parent < index ?
++                   records[record->parent - 1].type : 0, dimension);
++         if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
++            ID3D11Texture2D *texture2d = NULL;
++            if (NPT_SUCCEEDED(npt_com_query_interface(texture, &NPT_IID_ID3D11Texture2D,
++                                                      (void **)&texture2d)) && texture2d) {
++               D3D11_TEXTURE2D_DESC desc;
++               NPT_D3D11_METHOD(texture2d, ID3D11Texture2D_GetDesc)(texture2d, &desc);
++               npt_log("D3D11 checkpoint view backing texture %ux%u format %u "
++                       "mips %u arrays %u samples %u usage %u bind %#x misc %#x",
++                       desc.Width, desc.Height, desc.Format, desc.MipLevels, desc.ArraySize,
++                       desc.SampleDesc.Count, desc.Usage, desc.BindFlags, desc.MiscFlags);
++               npt_com_release(texture2d);
++            }
++         }
++      }
+       if (texture)
+          npt_com_release(texture);
+-      if (!record->parent || record->parent >= index ||
+-          records[record->parent - 1].type != NPT_OBJECT_TYPE_ID3D11TEXTURE2D)
++      if (!valid)
+          return false;
+       if (type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW)

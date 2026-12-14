@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa delle viste su buffer Direct3D
+
+- **Componenti.** Il renderer diagnostico identifica il backing della vista 99 come buffer. La [patch](../graphics/renderer/checkpoint-d3d11-buffer-views.patch) porta il grafo D3D11 alla versione 11 e ordina il buffer prima della vista. QEMU `685ac576…`, renderer `974c27ce…`, server `e7aa5f3f…`. Nel primo relink sono emersi un riferimento a una macro assente e la rimozione involontaria del validatore degli input layout. Entrambi corretti prima della prova.
+- **Prova mirata, PASS circoscritto.** Un worker nuovo ricrea la vista 2D e la vista raw su buffer con i rispettivi ID negli slot originali. Il draw sulla coda ripresa cambia i pixel attesi e la cattura successiva conserva il grafo.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot, il documento di prova non salvato e il programma D3D11 aperti, la cattura fallisce in 13,608 s nel contesto 67. Il renderer enumera 9 oggetti su 14 e l’inventario include Device5, Context4 e una fence. Il nuovo ordine di cattura non dimostra l’acquisizione del contesto 61. La main e il runtime distribuito restano invariati. Ricevute e log essenziali in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Ripresa degli input layout Direct3D
 
 - **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-input-layout.patch) porta il grafo D3D11 alla versione 10 e registra descrittori e firma di input al momento della creazione. QEMU `8a90958d…`, renderer `fb28aa01…`, server `4f3a3583…`.

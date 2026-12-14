@@ -1,0 +1,236 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index c46cfe4..ab5e93c 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -36,4 +36,5 @@ struct npt_d3d11_record {
+       } texture;
+       uint32_t view_format;
++      struct { uint32_t format, dimension, first, count, flags; } srv;
+    } data;
+ };
+@@ -42,9 +43,9 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11DEVICE, NPT_OBJECT_TYPE_ID3D11DEVICE3,
+    NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3,
+-   NPT_OBJECT_TYPE_ID3D11TEXTURE2D,
++   NPT_OBJECT_TYPE_ID3D11TEXTURE2D, NPT_OBJECT_TYPE_ID3D11BUFFER,
+    NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1,
+    NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+-   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11BUFFER, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT,
++   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT,
+    NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE,
+    NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE, NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1,
+@@ -66,5 +67,5 @@ npt_d3d11_base_type(uint32_t type)
+ 
+ static bool
+-npt_d3d11_is_texture_view(uint32_t type)
++npt_d3d11_is_resource_view(uint32_t type)
+ {
+    const uint32_t base = npt_d3d11_base_type(type);
+@@ -620,26 +621,69 @@ static bool
+ npt_d3d11_capture_shader_view(void *object, struct npt_d3d11_record *record)
+ {
++   /* The Buffer and BufferEx members have the same layouts on both view
++    * interfaces. The extended Texture2D descriptor also has a plane. */
++   D3D11_SHADER_RESOURCE_VIEW_DESC1 desc = {0};
+    if (record->type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1) {
+-      D3D11_SHADER_RESOURCE_VIEW_DESC1 desc;
+       NPT_D3D11_METHOD(object, ID3D11ShaderResourceView1_GetDesc1)(object, &desc);
+-      if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
+-          desc.Texture2D.MostDetailedMip || desc.Texture2D.PlaneSlice ||
+-          desc.Texture2D.MipLevels != 1) {
+-         npt_log("D3D11 checkpoint refused shader view descriptor dimension %u "
+-                 "format %u mip %u levels %u plane %u",
+-                 desc.ViewDimension, desc.Format, desc.Texture2D.MostDetailedMip,
+-                 desc.Texture2D.MipLevels, desc.Texture2D.PlaneSlice);
+-         return false;
+-      }
+-      record->data.view_format = desc.Format;
+    } else {
+-      D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+-      NPT_D3D11_METHOD(object, ID3D11ShaderResourceView_GetDesc)(object, &desc);
+-      if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
+-          desc.Texture2D.MostDetailedMip || desc.Texture2D.MipLevels != 1)
++      D3D11_SHADER_RESOURCE_VIEW_DESC base;
++      NPT_D3D11_METHOD(object, ID3D11ShaderResourceView_GetDesc)(object, &base);
++      desc.Format = base.Format;
++      desc.ViewDimension = base.ViewDimension;
++      switch (base.ViewDimension) {
++      case D3D11_SRV_DIMENSION_TEXTURE2D:
++         desc.Texture2D.MostDetailedMip = base.Texture2D.MostDetailedMip;
++         desc.Texture2D.MipLevels = base.Texture2D.MipLevels;
++         break;
++      case D3D11_SRV_DIMENSION_BUFFER: desc.Buffer = base.Buffer; break;
++      case D3D11_SRV_DIMENSION_BUFFEREX: desc.BufferEx = base.BufferEx; break;
++      default: break;
++      }
++   }
++
++   record->data.srv.format = desc.Format;
++   record->data.srv.dimension = desc.ViewDimension;
++   switch (desc.ViewDimension) {
++   case D3D11_SRV_DIMENSION_TEXTURE2D:
++      return !desc.Texture2D.MostDetailedMip && !desc.Texture2D.PlaneSlice && desc.Texture2D.MipLevels == 1;
++   case D3D11_SRV_DIMENSION_BUFFER:
++      record->data.srv.first = desc.Buffer.FirstElement;
++      record->data.srv.count = desc.Buffer.NumElements;
++      return true;
++   case D3D11_SRV_DIMENSION_BUFFEREX:
++      record->data.srv.first = desc.BufferEx.FirstElement;
++      record->data.srv.count = desc.BufferEx.NumElements;
++      record->data.srv.flags = desc.BufferEx.Flags;
++      return true;
++   default:
++      npt_log("D3D11 checkpoint refused shader view dimension %u format %u",
++              desc.ViewDimension, desc.Format);
++      return false;
++   }
++}
++
++static bool
++npt_d3d11_view_has_parent(const struct npt_d3d11_record *view,
++                         const struct npt_d3d11_record *parent)
++{
++   if (npt_d3d11_base_type(view->type) == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW)
++      return parent->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D;
++   switch (view->data.srv.dimension) {
++   case D3D11_SRV_DIMENSION_TEXTURE2D:
++      return parent->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D;
++   case D3D11_SRV_DIMENSION_BUFFER:
++   case D3D11_SRV_DIMENSION_BUFFEREX: {
++      if (parent->type != NPT_OBJECT_TYPE_ID3D11BUFFER || !view->data.srv.count ||
++          (view->data.srv.flags & ~D3D11_BUFFEREX_SRV_FLAG_RAW))
+          return false;
+-      record->data.view_format = desc.Format;
++      const uint32_t width = parent->data.buffer.ByteWidth;
++      const uint32_t stride = view->data.srv.flags ? 4 : parent->data.buffer.StructureByteStride;
++      const uint32_t elements = stride ? width / stride : width;
++      return view->data.srv.first <= elements &&
++             view->data.srv.count <= elements - view->data.srv.first;
++   }
++   default:
++      return false;
+    }
+-   return true;
+ }
+ 
+@@ -661,11 +705,10 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
+-   if (npt_d3d11_is_texture_view(type)) {
++   if (npt_d3d11_is_resource_view(type)) {
+       ID3D11Resource *texture = NULL;
+       D3D11_RENDER_TARGET_VIEW_DESC desc;
+       NPT_D3D11_METHOD(object, ID3D11View_GetResource)(object, &texture);
+       record->parent = npt_d3d11_saved_index(indices, texture);
+-      const bool valid = record->parent && record->parent < index &&
+-          records[record->parent - 1].type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D;
++      const bool valid = record->parent && record->parent < index;
+       if (!valid) {
+          D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+@@ -694,5 +737,8 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+          return false;
+       if (type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW)
+-         return npt_d3d11_capture_shader_view(object, record);
++         return npt_d3d11_capture_shader_view(object, record) &&
++                npt_d3d11_view_has_parent(record, &records[record->parent - 1]);
++      if (!npt_d3d11_view_has_parent(record, &records[record->parent - 1]))
++         return false;
+ 
+       if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1) {
+@@ -926,12 +972,28 @@ npt_d3d11_restore_shader_view(const struct npt_d3d11_record *record, ID3D11Resou
+       return NULL;
+ 
++   D3D11_SHADER_RESOURCE_VIEW_DESC1 desc = {
++      .Format = record->data.srv.format, .ViewDimension = record->data.srv.dimension,
++   };
++   switch (desc.ViewDimension) {
++   case D3D11_SRV_DIMENSION_TEXTURE2D:
++      desc.Texture2D.MipLevels = 1;
++      break;
++   case D3D11_SRV_DIMENSION_BUFFER:
++      desc.Buffer.FirstElement = record->data.srv.first;
++      desc.Buffer.NumElements = record->data.srv.count;
++      break;
++   case D3D11_SRV_DIMENSION_BUFFEREX:
++      desc.BufferEx.FirstElement = record->data.srv.first;
++      desc.BufferEx.NumElements = record->data.srv.count;
++      desc.BufferEx.Flags = record->data.srv.flags;
++      break;
++   default:
++      npt_com_release(device);
++      return NULL;
++   }
+    if (record->type == NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1) {
+       void *device3 = npt_d3d11_restore_interface(device, &NPT_IID_ID3D11Device3);
+       if (!device3)
+          return NULL;
+-      const D3D11_SHADER_RESOURCE_VIEW_DESC1 desc = {
+-         .Format = record->data.view_format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
+-         .Texture2D.MipLevels = 1,
+-      };
+       ID3D11ShaderResourceView1 *view = NULL;
+       const HRESULT hr = NPT_D3D11_METHOD(device3, ID3D11Device3_CreateShaderResourceView1)(
+@@ -941,11 +1003,14 @@ npt_d3d11_restore_shader_view(const struct npt_d3d11_record *record, ID3D11Resou
+    }
+ 
+-   const D3D11_SHADER_RESOURCE_VIEW_DESC desc = {
+-      .Format = record->data.view_format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
+-      .Texture2D.MipLevels = 1,
+-   };
++   D3D11_SHADER_RESOURCE_VIEW_DESC base = { .Format = desc.Format, .ViewDimension = desc.ViewDimension };
++   switch (desc.ViewDimension) {
++   case D3D11_SRV_DIMENSION_TEXTURE2D: base.Texture2D.MipLevels = desc.Texture2D.MipLevels; break;
++   case D3D11_SRV_DIMENSION_BUFFER: base.Buffer = desc.Buffer; break;
++   case D3D11_SRV_DIMENSION_BUFFEREX: base.BufferEx = desc.BufferEx; break;
++   default: npt_com_release(device); return NULL;
++   }
+    ID3D11ShaderResourceView *view = NULL;
+    const HRESULT hr = NPT_D3D11_METHOD(device, ID3D11Device_CreateShaderResourceView)(
+-      device, resource, &desc, &view);
++      device, resource, &base, &view);
+    npt_com_release(device);
+    return NPT_FAILED(hr) ? NULL : view;
+@@ -1196,9 +1261,10 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW:
+       case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
+-         const uint32_t type = npt_d3d11_is_texture_view(base_type) ?
+-            NPT_OBJECT_TYPE_ID3D11TEXTURE2D : NPT_OBJECT_TYPE_ID3D11DEVICE;
+-         if (!r->parent || r->parent >= i ||
+-             npt_d3d11_base_type(records[r->parent - 1].type) != type ||
+-             records[r->parent - 1].primary != r->parent)
++         if (!r->parent || r->parent >= i)
++            goto done;
++         const struct npt_d3d11_record *parent = &records[r->parent - 1];
++         if (parent->primary != r->parent ||
++             (npt_d3d11_is_resource_view(base_type) ? !npt_d3d11_view_has_parent(r, parent) :
++              npt_d3d11_base_type(parent->type) != NPT_OBJECT_TYPE_ID3D11DEVICE))
+             goto done;
+          break;
+@@ -1445,6 +1511,6 @@ npt_d3d11_restore_shader_views(const struct npt_d3d11_record *records, void **ob
+              npt_d3d11_base_type(records[index - 1].type) != NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW)
+             return false;
+-         const uint32_t texture = records[index - 1].parent;
+-         if (!texture || texture >= index || records[texture - 1].parent != device)
++         const uint32_t resource = records[index - 1].parent;
++         if (!resource || resource >= index || records[resource - 1].parent != device)
+             return false;
+          views[slot] = objects[index - 1];
+@@ -1623,5 +1689,5 @@ npt_d3d11_prepare(struct npt_context *ctx, struct npt_resource *blob,
+       if (r->primary != i + 1 || (r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
+                                   r->data.texture.imported) ||
+-          (npt_d3d11_is_texture_view(r->type) && !plan->objects[r->parent - 1]))
++          (npt_d3d11_is_resource_view(r->type) && !plan->objects[r->parent - 1]))
+          continue;
+       plan->payloads[i] = plan->bytes + offset;
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index d43a3f7..699556b 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 10u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 11u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
