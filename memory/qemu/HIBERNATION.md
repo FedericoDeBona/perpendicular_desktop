@@ -94,13 +94,19 @@ copre la memoria dinamica con QEMU HVF. La verifica 3D resta aperta.
 ## Checkpoint accelerato Neptune in una VM di prova
 
 La [patch QEMU](neptune-checkpoint.patch) aggiunge lo stato
-`virtio-gpu/neptune` versione 1 con i contesti Neptune, il contenuto e la
+`virtio-gpu/neptune` con i contesti Neptune, il contenuto e la
 posizione PCI dei blob SHM, i cursori delle code e delle risposte e il grafo
 D3D11 del renderer. I worker vengono parcheggiati durante la lettura delle
 risorse e riabilitati anche in caso di rifiuto. Il nuovo QEMU ricrea le
 mappature e il grafo prima di ricollegare i ring e riprendere la CPU.
 Lo stato è limitato a `mode=cpr-reboot` sullo stesso host.
 [Riferimento CPR](https://www.qemu.org/docs/master/devel/migration/CPR.html#cpr-reboot)
+
+La [seconda patch](neptune-shared-scanout.patch) porta lo schema alla
+versione 2. Il renderer ricrea la texture condivisa dal grafo e la esporta
+con lo stesso blob ID. QEMU riaggancia la risorsa PCI e seleziona lo stesso
+scanout attraverso il broker nativo. Il publisher può consegnare l'immagine
+salvata mentre la CPU guest è ancora ferma.
 
 Al comando di build aggiungi `--neptune-renderer` con l'output della
 [ricetta del renderer](../../graphics/renderer/README.md#ricostruzione-e-verifica)
@@ -116,13 +122,15 @@ della coppia renderer/server e lo schema VMState.
 
 Nel profilo di prova, imposta `PERP_NEPTUNE_VMSTATE=1`,
 `PERP_NEPTUNE_CHECKPOINT_D3D11=1` e `RENDER_SERVER_EXEC_PATH` con il worker
-della candidata in entrambi i processi QEMU. Una coda in attesa, lo scanout
-attivo, un cursore grafico o una risorsa estranea al formato fanno fallire
-il salvataggio. La prova copre il rendering fuori schermo con
-`virtio-ramfb-gl` e memoria condivisa attraverso il BAR PCI.
-Per la VM principale restano da riprendere le risorse condivise, lo scanout
-del desktop Windows e gli oggetti D3D11 che il formato attuale rifiuta.
-[Evidenze](../../docs/VERIFICATION.md#14-dicembre--checkpoint-qemu-di-un-contesto-neptune-attivo)
+della candidata in entrambi i processi QEMU. Per lo scanout usa il normale
+display accelerato con `PERP_NEPTUNE_SCANOUT_BROKER=1` e publisher nativo.
+Il salvataggio rifiuta code in attesa, cursori grafici attivi, scanout
+fuori formato e risorse condivise con un secondo contesto. La prova usa
+`virtio-ramfb-gl`, una texture DXMT condivisibile con un solo proprietario e
+il trasporto nativo con verifica delle identità e conferma della lettura.
+Restano da qualificare con Windows le texture importate tra processi,
+gli altri oggetti D3D11 del desktop e la ripresa nella VM principale.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-dello-scanout-neptune-nel-publisher-nativo)
 
 ## Esperimenti storici con Windows S4
 

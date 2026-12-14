@@ -75,8 +75,17 @@ Esegui il binario con Wine 11.0 in una directory privata che contenga
 `checkpoint-draw.hlsl`. Passa la directory con i due file DXBC risultanti
 a `rebuild-neptune-ring.py --shader-directory`. Il builder verifica i
 digest pinned e passa al secondo worker solo il file di checkpoint.
-Risorse condivise, scanout e integrazione QEMU restano aperti.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-di-un-draw-d3d11-con-shader-attivi)
+
+Il [checkpoint delle texture esportate](checkpoint-d3d11-shared.patch)
+estende il grafo D3D11 alla versione 3. Conserva una texture DXMT locale
+creata con `D3D11_RESOURCE_MISC_SHARED`, preserva il suo layout e riallestisce
+l'export con lo stesso blob ID prima che QEMU lo rivendichi. Il broker
+ricostruisce le proprie identità e consegna nuove copie immutabili.
+Il percorso accetta un solo export per texture. Le texture importate da
+un altro contesto vengono rifiutate finché la ripresa non può ripristinare
+l'alias alla stessa allocazione.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-dello-scanout-neptune-nel-publisher-nativo)
 
 `prepare-native-wire2.py` prepara sorgenti da archivi, generatore e inventari pinned. `package-native-wire2.py` confeziona soltanto gli output della coppia originariamente qualificata; non è il confezionatore universale di host-7. I vecchi adattatori `rebuild-native-renderer.py` e `rebuild-local-graphics.py` richiedono le proprie basi e non aggiornano automaticamente il runtime Wire2 corrente.
 

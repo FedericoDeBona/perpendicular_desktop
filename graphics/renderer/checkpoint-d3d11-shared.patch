@@ -1,0 +1,664 @@
+diff --git a/src/neptune/npt_context.c b/src/neptune/npt_context.c
+index bb021cf..3b76596 100644
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -185,6 +185,7 @@ struct npt_identity {
+    uint32_t cap;
+    void *shader_bytecode;
+    size_t shader_size;
++   bool checkpoint_import;
+ };
+ 
+ #define NPT_D3D11_MAX_SHADER_BYTES (8u * 1024u * 1024u)
+@@ -266,6 +267,25 @@ npt_identity_save_shader_locked(struct npt_context *ctx, void *unknown,
+    return true;
+ }
+ 
++static bool
++npt_checkpoint_metadata_enabled(void)
++{
++   const char *enabled = getenv("PERP_NEPTUNE_CHECKPOINT_D3D11");
++   return enabled && !strcmp(enabled, "1");
++}
++
++void
++npt_context_mark_checkpoint_import(struct npt_context *ctx, void *texture)
++{
++   if (!npt_checkpoint_metadata_enabled())
++      return;
++   mtx_lock(&ctx->object_mutex);
++   struct npt_identity *id = npt_identity_find_locked(ctx, npt_object_identity_of(texture));
++   if (id)
++      id->checkpoint_import = true;
++   mtx_unlock(&ctx->object_mutex);
++}
++
+ static void
+ npt_identity_free(struct npt_context *ctx, struct npt_identity *identity)
+ {
+@@ -433,8 +453,7 @@ npt_context_record_d3d11_shader(struct npt_context *ctx, uint64_t id,
+                                void *obj, npt_object_type type,
+                                const void *bytecode, size_t size)
+ {
+-   const char *enabled = getenv("PERP_NEPTUNE_CHECKPOINT_D3D11");
+-   if (!enabled || strcmp(enabled, "1") || !id || !obj || !bytecode || !size)
++   if (!npt_checkpoint_metadata_enabled() || !id || !obj || !bytecode || !size)
+       return;
+    void *identity = npt_object_identity_of(obj);
+    mtx_lock(&ctx->object_mutex);
+@@ -1741,10 +1760,18 @@ npt_context_create_resource(struct npt_context *ctx,
+        * context).  The table owns its own dup. */
+       if (pb->fd_type == NPT_SHARED_FD_TYPE) {
+          int table_fd = dup(pb->fd);
+-         if (table_fd >= 0 &&
+-             !npt_context_import_resource(ctx, res_id, pb->fd_type,
+-                                          table_fd, pb->size))
+-            close(table_fd);
++         if (table_fd >= 0) {
++            if (!npt_context_import_resource(ctx, res_id, pb->fd_type,
++                                             table_fd, pb->size)) {
++               close(table_fd);
++            } else if (pb->checkpoint_share) {
++               mtx_lock(&ctx->resource_mutex);
++               struct hash_entry *e = _mesa_hash_table_search(ctx->resource_table, &res_id);
++               if (e)
++                  ((struct npt_resource *)e->data)->checkpoint_export_blob = pb->blob_id;
++               mtx_unlock(&ctx->resource_mutex);
++            }
++         }
+       }
+ 
+       *out_blob = (struct virgl_context_blob){
+@@ -1765,7 +1792,8 @@ npt_context_register_pending_blob(struct npt_context *ctx,
+                                   enum virgl_resource_fd_type fd_type,
+                                   int fd,
+                                   uint64_t size,
+-                                  uint32_t virgl_format)
++                                  uint32_t virgl_format,
++                                  bool checkpoint_share)
+ {
+    struct npt_pending_blob *pb = calloc(1, sizeof(*pb));
+    if (!pb)
+@@ -1776,12 +1804,15 @@ npt_context_register_pending_blob(struct npt_context *ctx,
+    pb->fd = fd;
+    pb->size = size;
+    pb->virgl_format = virgl_format;
++   pb->checkpoint_share = checkpoint_share && npt_checkpoint_metadata_enabled();
+ 
+    mtx_lock(&ctx->pending_blob_mutex);
+-   _mesa_hash_table_insert(ctx->pending_blob_table, &pb->blob_id, pb);
++   bool inserted = !_mesa_hash_table_search(ctx->pending_blob_table, &pb->blob_id) &&
++                   _mesa_hash_table_insert(ctx->pending_blob_table, &pb->blob_id, pb);
+    mtx_unlock(&ctx->pending_blob_mutex);
+-
+-   return true;
++   if (!inserted)
++      free(pb);
++   return inserted;
+ }
+ 
+ bool
+diff --git a/src/neptune/npt_context.h b/src/neptune/npt_context.h
+index 08ad6c6..575ad64 100644
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -28,6 +28,7 @@ struct npt_pending_blob {
+    /* enum virgl_formats the exporting context created the texture with,
+     * or 0 if unknown.  See virgl_resource::export_format. */
+    uint32_t virgl_format;
++   bool checkpoint_share;
+ };
+ 
+ /* Sync Map/Unmap bookkeeping.  Keyed by (resource_id, subresource):
+@@ -78,6 +79,7 @@ struct npt_resource {
+     * completes the free.  Both fields are guarded by resource_mutex. */
+    uint32_t pin_count;
+    bool zombie;
++   uint64_t checkpoint_export_blob;
+ };
+ 
+ struct npt_context {
+@@ -335,7 +337,10 @@ npt_context_register_pending_blob(struct npt_context *ctx,
+                                   enum virgl_resource_fd_type fd_type,
+                                   int fd,
+                                   uint64_t size,
+-                                  uint32_t virgl_format);
++                                  uint32_t virgl_format,
++                                  bool checkpoint_share);
++void
++npt_context_mark_checkpoint_import(struct npt_context *ctx, void *texture);
+ 
+ struct npt_cmd_com_release_wait;
+ 
+@@ -434,12 +439,12 @@ npt_resource_transfer_texture(
+ bool
+ npt_texture_checkpoint_read(
+    ID3D11Texture2D *texture, ID3D11Device *device, void *pixels, uint64_t capacity,
+-   struct virgl_renderer_neptune_texture_state *state);
++   struct virgl_renderer_neptune_texture_state *state, uint32_t *misc_flags);
+ 
+ ID3D11Texture2D *
+ npt_texture_checkpoint_create(
+    ID3D11Device *device, const void *pixels, uint64_t capacity,
+-   const struct virgl_renderer_neptune_texture_state *state);
++   const struct virgl_renderer_neptune_texture_state *state, uint32_t misc_flags);
+ 
+ bool
+ npt_context_checkpoint_d3d11_targets(
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 7b519d2..c1f981f 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -3,6 +3,7 @@
+ #include "npt_library.h"
+ 
+ #include <math.h>
++#include <sys/stat.h>
+ 
+ #define NPT_D3D11_CHECKPOINT_MAGIC UINT32_C(0x50443344)
+ #define NPT_D3D11_MAX_OBJECTS 65536u
+@@ -26,7 +27,10 @@ struct npt_d3d11_record {
+          uint32_t vertex_shader, pixel_shader, topology, viewports, scissors;
+       } pipeline;
+       uint32_t shader_bytes;
+-      struct { uint32_t width, height, format, bind; } texture;
++      struct {
++         uint32_t width, height, format, bind, misc;
++         struct npt_checkpoint_export share;
++      } texture;
+       uint32_t view_format;
+    } data;
+ };
+@@ -161,6 +165,66 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+                                   scissor_count * sizeof(*scissors));
+ }
+ 
++static bool
++npt_same_export_fd(const struct stat *original, int fd)
++{
++   struct stat stat;
++   return fd >= 0 && !fstat(fd, &stat) &&
++          stat.st_dev == original->st_dev && stat.st_ino == original->st_ino;
++}
++
++static bool
++npt_d3d11_capture_shared(struct npt_context *ctx, void *texture,
++                         struct npt_checkpoint_export *desc)
++{
++   struct npt_identity *id = npt_identity_find_locked(ctx, npt_object_identity_of(texture));
++   struct stat original;
++   int fd;
++   if (!id || id->checkpoint_import ||
++       !npt_shared_checkpoint_describe(texture, desc, &fd) || fstat(fd, &original))
++      return false;
++
++   unsigned found = 0;
++   mtx_lock(&ctx->resource_mutex);
++   hash_table_foreach(ctx->resource_table, e) {
++      const struct npt_resource *res = e->data;
++      if (res->checkpoint_export_blob && !res->zombie &&
++          npt_same_export_fd(&original, res->u.fd)) {
++         desc->blob_id = res->checkpoint_export_blob;
++         found++;
++      }
++   }
++   mtx_unlock(&ctx->resource_mutex);
++
++   mtx_lock(&ctx->pending_blob_mutex);
++   hash_table_foreach(ctx->pending_blob_table, e) {
++      const struct npt_pending_blob *blob = e->data;
++      if (blob->checkpoint_share && npt_same_export_fd(&original, blob->fd)) {
++         desc->blob_id = blob->blob_id;
++         found++;
++      }
++   }
++   mtx_unlock(&ctx->pending_blob_mutex);
++   return found == 1;
++}
++
++static uint32_t
++npt_d3d11_count_exports(struct npt_context *ctx)
++{
++   mtx_lock(&ctx->pending_blob_mutex);
++   uint32_t count = ctx->pending_blob_table->entries;
++   mtx_unlock(&ctx->pending_blob_mutex);
++
++   mtx_lock(&ctx->resource_mutex);
++   hash_table_foreach(ctx->resource_table, e) {
++      const struct npt_resource *res = e->data;
++      if (res->checkpoint_export_blob)
++         count++;
++   }
++   mtx_unlock(&ctx->resource_mutex);
++   return count;
++}
++
+ static bool
+ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+                          struct npt_d3d11_record *records,
+@@ -206,14 +270,16 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    if (record->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D) {
+       struct virgl_renderer_neptune_texture_state state = {0};
+       if (!npt_texture_checkpoint_read(object, objects[record->parent - 1],
+-                                       pixels + *byte_count, capacity - *byte_count, &state))
++                                       pixels + *byte_count, capacity - *byte_count, &state,
++                                       &record->data.texture.misc))
+          return false;
+       record->data.texture.width = state.width;
+       record->data.texture.height = state.height;
+       record->data.texture.format = state.format;
+       record->data.texture.bind = state.bind_flags;
+       *byte_count += (uint64_t)state.width * state.height * 4;
+-      return true;
++      return !record->data.texture.misc ||
++             npt_d3d11_capture_shared(ctx, object, &record->data.texture.share);
+    }
+ 
+    if (npt_d3d11_is_shader(record->type)) {
+@@ -244,8 +310,14 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+    void **objects = calloc(count ? count : 1, sizeof(*objects));
+    struct hash_table *indices = _mesa_pointer_hash_table_create(NULL);
+    bool ok = objects && indices && npt_d3d11_enumerate(ctx, indices, records, objects, count);
+-   for (uint32_t i = 1; ok && i <= count; i++)
++   uint32_t exports = 0;
++   for (uint32_t i = 1; ok && i <= count; i++) {
+       ok = npt_d3d11_capture_record(ctx, indices, records, objects, i, blob->u.data, blob->size, &bytes);
++      if (records[i - 1].type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
++          records[i - 1].primary == i && records[i - 1].data.texture.share.blob_id)
++         exports++;
++   }
++   ok = ok && exports == npt_d3d11_count_exports(ctx);
+    free(objects);
+    if (indices)
+       _mesa_hash_table_destroy(indices, NULL);
+@@ -335,7 +407,7 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+          .format = record->data.texture.format, .bind_flags = record->data.texture.bind,
+       };
+       ID3D11Texture2D *texture = npt_texture_checkpoint_create(
+-         parent, pixels + *offset, capacity - *offset, &desc);
++         parent, pixels + *offset, capacity - *offset, &desc, record->data.texture.misc);
+       if (texture)
+          *offset += (uint64_t)desc.width * desc.height * 4;
+       return texture;
+@@ -401,6 +473,18 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       default:
+          goto done;
+       }
++      if (r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D) {
++         const struct npt_checkpoint_export *share = &r->data.texture.share;
++         if (r->data.texture.misc == D3D11_RESOURCE_MISC_SHARED) {
++            if (!share->blob_id || !r->data.texture.height ||
++                share->stride < (uint64_t)r->data.texture.width * 4 ||
++                share->bytes / r->data.texture.height != share->stride ||
++                share->bytes % r->data.texture.height)
++               goto done;
++         } else if (r->data.texture.misc || share->blob_id || share->stride || share->bytes) {
++            goto done;
++         }
++      }
+       if (npt_d3d11_is_shader(r->type)) {
+          const uint32_t size = r->data.shader_bytes;
+          if (size < 4 || size > NPT_D3D11_MAX_SHADER_BYTES ||
+@@ -490,12 +574,32 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+    return true;
+ }
+ 
++static bool
++npt_d3d11_is_owned_export(const struct npt_d3d11_record *r, uint32_t index)
++{
++   return r->primary == index + 1 && r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
++          r->data.texture.share.blob_id;
++}
++
++static void
++npt_d3d11_discard_staged_exports(struct npt_context *ctx)
++{
++   mtx_lock(&ctx->pending_blob_mutex);
++   hash_table_foreach_remove(ctx->pending_blob_table, e) {
++      struct npt_pending_blob *blob = e->data;
++      close(blob->fd);
++      free(blob);
++   }
++   mtx_unlock(&ctx->pending_blob_mutex);
++}
++
+ static bool
+ npt_d3d11_restore(struct npt_context *ctx, struct npt_resource *blob,
+                   struct virgl_renderer_neptune_d3d11_checkpoint *request)
+ {
+    const uint64_t capacity = request->state_size;
+-   if (ctx->object_table->entries || capacity > blob->size || capacity < sizeof(struct npt_d3d11_image))
++   if (ctx->object_table->entries || npt_d3d11_count_exports(ctx) ||
++       capacity > blob->size || capacity < sizeof(struct npt_d3d11_image))
+       return false;
+    struct npt_d3d11_image image;
+    memcpy(&image, blob->u.data, sizeof(image));
+@@ -557,10 +661,22 @@ npt_d3d11_restore(struct npt_context *ctx, struct npt_resource *blob,
+       for (; obj->regs < r->refs; obj->regs++)
+          npt_com_add_ref(obj->host_ptr);
+    }
++   for (uint32_t i = 0; i < image.count; i++) {
++      const struct npt_d3d11_record *r = &records[i];
++      if (npt_d3d11_is_owned_export(r, i) &&
++          !npt_shared_checkpoint_stage(ctx, objects[i], &r->data.texture.share))
++         goto done;
++   }
++   for (uint32_t i = 0; i < image.count; i++) {
++      const struct npt_d3d11_record *r = &records[i];
++      if (npt_d3d11_is_owned_export(r, i))
++         npt_shared_checkpoint_announce(ctx, objects[i], r->id, r->data.texture.share.blob_id);
++   }
+    request->object_count = image.count;
+    ok = true;
+ done:
+    if (!ok) {
++      npt_d3d11_discard_staged_exports(ctx);
+       while (inserted) {
+          struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &records[--inserted].id);
+          npt_context_unregister_locked(ctx, entry);
+diff --git a/src/neptune/npt_resource.c b/src/neptune/npt_resource.c
+index d30a082..7343532 100644
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -655,7 +655,8 @@ npt_resource_unmap(struct npt_context *ctx,
+    NPT_COM_VTBL_FUNC(PFN_ ## method, npt_com_vtable(object), NPT_VTBL_ ## method)
+ 
+ static bool
+-npt_texture_checkpoint_size(const D3D11_TEXTURE2D_DESC *desc, uint64_t capacity)
++npt_texture_checkpoint_size(const D3D11_TEXTURE2D_DESC *desc, uint64_t capacity,
++                            bool allow_shared)
+ {
+    if (desc->Format != DXGI_FORMAT_B8G8R8A8_UNORM &&
+        desc->Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+@@ -667,14 +668,15 @@ npt_texture_checkpoint_size(const D3D11_TEXTURE2D_DESC *desc, uint64_t capacity)
+           desc->MipLevels == 1 && desc->ArraySize == 1 &&
+           desc->SampleDesc.Count == 1 && desc->SampleDesc.Quality == 0 &&
+           desc->Usage == D3D11_USAGE_DEFAULT && !desc->CPUAccessFlags &&
+-          !desc->MiscFlags && !(desc->BindFlags & ~bind) &&
++          (!desc->MiscFlags || (allow_shared && desc->MiscFlags == D3D11_RESOURCE_MISC_SHARED)) &&
++          !(desc->BindFlags & ~bind) &&
+           (uint64_t)desc->Width * desc->Height * 4 <= capacity;
+ }
+ 
+ bool
+ npt_texture_checkpoint_read(
+    ID3D11Texture2D *texture, ID3D11Device *device, void *pixels, uint64_t capacity,
+-   struct virgl_renderer_neptune_texture_state *state)
++   struct virgl_renderer_neptune_texture_state *state, uint32_t *misc_flags)
+ {
+    if (!texture)
+       return false;
+@@ -689,7 +691,7 @@ npt_texture_checkpoint_read(
+ 
+    D3D11_TEXTURE2D_DESC desc;
+    NPT_TEXTURE_METHOD(texture, ID3D11Texture2D_GetDesc)(texture, &desc);
+-   if (!npt_texture_checkpoint_size(&desc, capacity))
++   if (!npt_texture_checkpoint_size(&desc, capacity, misc_flags != NULL))
+       return false;
+ 
+    const uint32_t row_bytes = desc.Width * 4;
+@@ -697,6 +699,9 @@ npt_texture_checkpoint_read(
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++   if (misc_flags)
++      *misc_flags = desc.MiscFlags;
++   desc.MiscFlags = 0;
+ 
+    ID3D11DeviceContext *immediate = NULL;
+    NPT_TEXTURE_METHOD(device, ID3D11Device_GetImmediateContext)(device, &immediate);
+@@ -736,14 +741,14 @@ npt_texture_checkpoint_read(
+ ID3D11Texture2D *
+ npt_texture_checkpoint_create(
+    ID3D11Device *device, const void *pixels, uint64_t capacity,
+-   const struct virgl_renderer_neptune_texture_state *state)
++   const struct virgl_renderer_neptune_texture_state *state, uint32_t misc_flags)
+ {
+    const D3D11_TEXTURE2D_DESC desc = {
+       .Width = state->width, .Height = state->height, .MipLevels = 1, .ArraySize = 1,
+       .Format = state->format, .SampleDesc = { .Count = 1 },
+-      .Usage = D3D11_USAGE_DEFAULT, .BindFlags = state->bind_flags,
++      .Usage = D3D11_USAGE_DEFAULT, .BindFlags = state->bind_flags, .MiscFlags = misc_flags,
+    };
+-   if (!npt_texture_checkpoint_size(&desc, capacity))
++   if (!npt_texture_checkpoint_size(&desc, capacity, true))
+       return NULL;
+ 
+    const D3D11_SUBRESOURCE_DATA data = {
+@@ -783,7 +788,7 @@ npt_resource_transfer_texture(
+    bool ok;
+    if (restore) {
+       ID3D11Texture2D *texture = npt_texture_checkpoint_create(
+-         device, blob->u.data, blob->size, state);
++         device, blob->u.data, blob->size, state, 0);
+       ok = texture && npt_context_restore_object(
+          ctx, state->texture_id, texture, NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
+       if (texture && !ok)
+@@ -791,7 +796,7 @@ npt_resource_transfer_texture(
+    } else {
+       ID3D11Texture2D *texture = npt_context_lookup_object(
+          ctx, NULL, state->texture_id, NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
+-      ok = npt_texture_checkpoint_read(texture, device, blob->u.data, blob->size, state);
++      ok = npt_texture_checkpoint_read(texture, device, blob->u.data, blob->size, state, NULL);
+    }
+    npt_context_unpin_resource(ctx, blob);
+    return ok;
+diff --git a/src/neptune/npt_shared.c b/src/neptune/npt_shared.c
+index 72db621..ef160cc 100644
+--- a/src/neptune/npt_shared.c
++++ b/src/neptune/npt_shared.c
+@@ -124,7 +124,8 @@ npt_shared_handle_close(HANDLE handle)
+ static HRESULT
+ npt_shared_export_handle(struct npt_context *ctx, uint64_t blob_id,
+                          uint32_t data_res_id, uint32_t data_off,
+-                         HANDLE handle)
++                         HANDLE handle, bool owner_texture,
++                         const struct npt_checkpoint_export *restored)
+ {
+    struct npt_blob_export_info info;
+    memset(&info, 0, sizeof(info));
+@@ -189,21 +190,28 @@ npt_shared_export_handle(struct npt_context *ctx, uint64_t blob_id,
+    const uint32_t export_virgl_format =
+       npt_shared_dxgi_to_virgl_format(NPT_SHARED_EXPORT_FORMAT(desc));
+ 
+-   /* Publish the export-level facts into the exporter's shmem window. */
+-   struct npt_resource *data_res = npt_context_get_resource(ctx, data_res_id);
+-   if (!data_res || data_res->fd_type != VIRGL_RESOURCE_FD_SHM ||
+-       !data_res->u.data) {
+-      npt_log("shared: export: data resource %u not found", data_res_id);
+-      return NPT_E_INVALIDARG;
+-   }
+-
+-   /* data_off is guest-supplied: bound the write to the mapping. */
+-   if ((uint64_t)data_off + sizeof(info) > data_res->size) {
+-      npt_log("shared: export: data_off=%u overruns res size=%zu",
+-              data_off, data_res->size);
+-      return NPT_E_INVALIDARG;
++   if (restored) {
++#ifdef __APPLE__
++      if (restored->stride != desc->stride || restored->bytes != export_size || desc->offset)
++         return NPT_E_INVALIDARG;
++#else
++      return NPT_E_NOTIMPL;
++#endif
++   } else {
++      /* Publish the export-level facts into the exporter's shmem window. */
++      struct npt_resource *data_res = npt_context_get_resource(ctx, data_res_id);
++      if (!data_res || data_res->fd_type != VIRGL_RESOURCE_FD_SHM ||
++          !data_res->u.data) {
++         npt_log("shared: export: data resource %u not found", data_res_id);
++         return NPT_E_INVALIDARG;
++      }
++      if ((uint64_t)data_off + sizeof(info) > data_res->size) {
++         npt_log("shared: export: data_off=%u overruns res size=%zu",
++                 data_off, data_res->size);
++         return NPT_E_INVALIDARG;
++      }
++      memcpy((uint8_t *)data_res->u.data + data_off, &info, sizeof(info));
+    }
+-   memcpy((uint8_t *)data_res->u.data + data_off, &info, sizeof(info));
+ 
+    /* Stage the pending blob the guest KMD claims via
+     * RESOURCE_CREATE_BLOB(HOST3D, blob_id).  The table takes fd
+@@ -216,7 +224,8 @@ npt_shared_export_handle(struct npt_context *ctx, uint64_t blob_id,
+    if (!npt_context_register_pending_blob(ctx, blob_id,
+                                           NPT_SHARED_FD_TYPE, fd,
+                                           export_size,
+-                                          export_virgl_format)) {
++                                          export_virgl_format,
++                                          owner_texture)) {
+       close(fd);
+       return NPT_E_FAIL;
+    }
+@@ -234,6 +243,69 @@ npt_shared_export_handle(struct npt_context *ctx, uint64_t blob_id,
+    return NPT_S_OK;
+ }
+ 
++static HRESULT
++npt_shared_legacy_handle(void *texture, HANDLE *handle)
++{
++   void *dxgi = NULL;
++   *handle = 0;
++   if (NPT_FAILED(npt_com_query_interface(texture, &NPT_IID_IDXGIResource, &dxgi)) || !dxgi)
++      return NPT_E_FAIL;
++   PFN_IDXGIResource_GetSharedHandle get_shared =
++      NPT_COM_VTBL_FUNC(PFN_IDXGIResource_GetSharedHandle,
++                        npt_com_vtable(dxgi), NPT_VTBL_IDXGIResource_GetSharedHandle);
++   HRESULT hr = get_shared(dxgi, handle);
++   npt_com_release(dxgi);
++   return hr;
++}
++
++bool
++npt_shared_checkpoint_describe(void *texture, struct npt_checkpoint_export *info,
++                               int *fd)
++{
++#ifdef __APPLE__
++   HANDLE handle;
++   if (NPT_FAILED(npt_shared_legacy_handle(texture, &handle)))
++      return false;
++   const struct npt_darwin_shared_texture *desc = (const void *)(uintptr_t)handle;
++   if (!desc || desc->magic != NPT_DARWIN_SHARED_TEXTURE_MAGIC ||
++       desc->version != NPT_DARWIN_SHARED_HANDLE_VERSION || desc->fd < 0 ||
++       desc->offset || desc->misc_flags != D3D11_RESOURCE_MISC_SHARED ||
++       !desc->height || !desc->size || !desc->stride ||
++       desc->size / desc->height != desc->stride || desc->size % desc->height)
++      return false;
++   info->stride = desc->stride;
++   info->bytes = desc->size;
++   *fd = desc->fd;
++   return true;
++#else
++   return false;
++#endif
++}
++
++bool
++npt_shared_checkpoint_stage(struct npt_context *ctx, void *texture,
++                            const struct npt_checkpoint_export *desc)
++{
++   HANDLE handle;
++   return NPT_SUCCEEDED(npt_shared_legacy_handle(texture, &handle)) && handle &&
++      NPT_SUCCEEDED(npt_shared_export_handle(
++         ctx, desc->blob_id, 0, 0, handle, true, desc));
++}
++
++void
++npt_shared_checkpoint_announce(struct npt_context *ctx, void *texture,
++                               uint64_t object_id, uint64_t blob_id)
++{
++#ifdef __APPLE__
++   HANDLE handle;
++   if (NPT_SUCCEEDED(npt_shared_legacy_handle(texture, &handle)) && handle &&
++       perp_live_worker_source(ctx, texture)) {
++      perp_snapshot_export(ctx, object_id, blob_id, texture, (const void *)(uintptr_t)handle);
++      perp_live_worker_export(ctx, object_id, blob_id);
++   }
++#endif
++}
++
+ HRESULT
+ npt_shared_export_blob(struct npt_context *ctx, uint64_t texture_id,
+                        uint64_t blob_id, uint32_t data_res_id,
+@@ -287,20 +359,7 @@ npt_shared_export_blob(struct npt_context *ctx, uint64_t texture_id,
+       npt_com_release(dev12);
+       npt_com_release(res12);
+    } else {
+-      void *dxgi_res = NULL;
+-      if (NPT_FAILED(npt_com_query_interface(texture, &NPT_IID_IDXGIResource,
+-                                             &dxgi_res)) || !dxgi_res) {
+-         npt_log("shared: export: blob_id %" PRIu64 " has no IDXGIResource",
+-                 blob_id);
+-         return NPT_E_FAIL;
+-      }
+-
+-      PFN_IDXGIResource_GetSharedHandle get_shared =
+-         NPT_COM_VTBL_FUNC(PFN_IDXGIResource_GetSharedHandle,
+-                           npt_com_vtable(dxgi_res),
+-                           NPT_VTBL_IDXGIResource_GetSharedHandle);
+-      hr = get_shared(dxgi_res, &handle);
+-      npt_com_release(dxgi_res);
++      hr = npt_shared_legacy_handle(texture, &handle);
+    }
+ 
+    if (NPT_FAILED(hr) || !handle) {
+@@ -310,7 +369,8 @@ npt_shared_export_blob(struct npt_context *ctx, uint64_t texture_id,
+    }
+ 
+    if (!nt_handle) perp_wgc_export(ctx, blob_id, (const void *)(uintptr_t)handle);
+-   hr = npt_shared_export_handle(ctx, blob_id, data_res_id, data_off, handle);
++   hr = npt_shared_export_handle(ctx, blob_id, data_res_id, data_off, handle,
++                                !nt_handle, NULL);
+    if (NPT_SUCCEEDED(hr) && !nt_handle && perp_live_worker_source(ctx, texture)) {
+       perp_snapshot_export(ctx, texture_id, blob_id, texture, (const void *)(uintptr_t)handle);
+       perp_live_worker_export(ctx, texture_id, blob_id);
+@@ -459,6 +519,8 @@ npt_shared_open_res(struct npt_context *ctx, uint64_t device_id,
+                                is_d3d12 ? NPT_OBJECT_TYPE_ID3D12RESOURCE
+                                         : NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
+ 
++   npt_context_mark_checkpoint_import(ctx, texture);
++
+    npt_log("shared: opened res_id=%u -> id 0x%016" PRIx64 " (ctx %u)",
+            cmd->res_id, cmd->mint_object_id, ctx->ctx_id);
+    return NPT_S_OK;
+diff --git a/src/neptune/npt_shared.h b/src/neptune/npt_shared.h
+index d8c7be4..3bb00cb 100644
+--- a/src/neptune/npt_shared.h
++++ b/src/neptune/npt_shared.h
+@@ -46,6 +46,23 @@ npt_shared_export_blob(struct npt_context *ctx, uint64_t texture_id,
+                        uint64_t blob_id, uint32_t data_res_id,
+                        uint32_t data_off);
+ 
++/* Owned Darwin texture and the backing layout visible to its guest consumers. */
++struct npt_checkpoint_export {
++   uint64_t blob_id;
++   uint64_t stride;
++   uint64_t bytes;
++};
++
++bool
++npt_shared_checkpoint_describe(void *texture, struct npt_checkpoint_export *desc,
++                               int *fd);
++bool
++npt_shared_checkpoint_stage(struct npt_context *ctx, void *texture,
++                            const struct npt_checkpoint_export *desc);
++void
++npt_shared_checkpoint_announce(struct npt_context *ctx, void *texture,
++                               uint64_t object_id, uint64_t blob_id);
++
+ /* Consumer: import the texture backed by virtio resource cmd->res_id
+  * on the device identified by \p device_id and register the imported
+  * texture in \p ctx under cmd->mint_object_id.  Waits (bounded) for
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 6de8756..714254d 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -368,7 +368,7 @@ VIRGL_EXPORT int
+ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 2u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 3u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
+  * and stops guest submissions. Capture accepts a parked context; restore

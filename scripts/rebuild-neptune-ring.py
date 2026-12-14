@@ -97,7 +97,8 @@ def main():
 
     patches = [RENDERER / name for name in ('restore-drained-ring.patch',
                                              'restore-d3d11-texture.patch', 'capture-neptune-rings.patch',
-                                             'checkpoint-d3d11-targets.patch', 'checkpoint-d3d11-draw.patch')]
+                                             'checkpoint-d3d11-targets.patch', 'checkpoint-d3d11-draw.patch',
+                                             'checkpoint-d3d11-shared.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:
