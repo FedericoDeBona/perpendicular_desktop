@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Prima ripresa Direct3D nella VM principale
+
+- **Prima ripresa, v19, PASS circoscritto.** Il menu salva 3.844.739.922 byte. Il contesto del compositore acquisisce 788 oggetti e 107.005.836 byte. QEMU, TPM e worker sono terminati. Il frontend rimane nel ciclo di terminazione AppKit e attende la risposta della stessa coda. Verificata l’identità dei file nello stato completato e terminato il solo frontend. Compilata e installata la correzione per rispondere sincronicamente ad AppKit dopo il salvataggio, con contenuto dei runtime identico. Riapertura ordinaria dell’app e QMP `completed` nel nuovo QEMU. Stesso PID guest 7332 di Direct3D e stessa creazione del processo. Un input cambia il fotogramma da blu a verde, con il display nativo attivo. Nessun testo di prova era presente nel primo checkpoint.
+- **Tentativo successivo, v19, NON SUPERATO.** Verificati Blocco note con testo non salvato e il processo Direct3D originale prima del menu. Il contesto 103 rifiuta una texture BGRA 256×256, `MiscFlags=1`, con binding render target e shader resource. La VM sorgente torna `running`; il canale ospite si ricollega, conferma i due PID originali e verifica che il documento accetta una modifica e il test Direct3D passa da verde a blu. Nel primo test vi era stato un timeout iniziale della preparazione automatica delle finestre di prova. Il CD risulta vuoto prima del salvataggio.
+- **Prova mirata, v20.** Il [grafo](../graphics/renderer/checkpoint-d3d11-generate-mips.patch) preserva il flag `GENERATE_MIPS` come proprietà della texture locale. Il nuovo renderer ricrea la texture BGRA con due livelli distinti e ne acquisisce di nuovo i pixel esatti. Prova combinata QEMU/renderer, nuovo fotogramma nativo e ricostruzione delle copie condivise superate nel fixture ARM. Verifica del ciclo finale nella main ancora aperta.
+
 ## 14 dicembre — Texture intere R16 del compositore
 
 - **Main, v18.** Il secondo salvataggio dal menu acquisisce 20 contesti e rifiuta il contesto 7 con una texture 512×512, formato DXGI 57 (`R16_UINT`), utilizzo default e binding shader/render target. QEMU e il frontend restano attivi. Blocco note conserva il testo non salvato e accetta altro input. Lo stesso processo del test Direct3D passa da blu a verde.

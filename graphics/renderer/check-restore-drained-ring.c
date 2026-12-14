@@ -21,7 +21,7 @@ enum {
    sample_texture_id = 61, shader_view_id = 63, shader_view_slot = 6, input_layout_id = 65,
    sample_buffer_id = 67, buffer_view_id = 69, buffer_view_slot = 7,
    fence_id = 71, fence_offset = 3000, fence_initial = 13, fence_resumed = 29,
-   staging_texture_id = 73, hull_id = 75, domain_id = 77, integer_texture_id = 79,
+   staging_texture_id = 73, hull_id = 75, domain_id = 77, integer_texture_id = 79, mip_target_id = 81,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -136,7 +136,7 @@ append64(uint8_t **cursor, uint64_t value)
 
 static void
 create_probe_texture(uint64_t texture, DXGI_FORMAT format, D3D11_USAGE usage,
-                     uint32_t bind, uint32_t cpu_access, uint32_t mips)
+                     uint32_t bind, uint32_t cpu_access, uint32_t mips, uint32_t misc)
 {
    uint64_t words[24] = {0};
    uint8_t *base = (void *)words;
@@ -153,7 +153,7 @@ create_probe_texture(uint64_t texture, DXGI_FORMAT format, D3D11_USAGE usage,
    append32(&cursor, usage);
    append32(&cursor, bind);
    append32(&cursor, cpu_access);
-   append32(&cursor, 0); /* misc flags */
+   append32(&cursor, misc);
    append64(&cursor, 0); /* pInitialData absent */
    append64(&cursor, texture);
    *header = (struct npt_command_header){
@@ -189,7 +189,7 @@ create_device(bool create_texture)
 
    if (create_texture)
       create_probe_texture(texture_id, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_USAGE_DEFAULT,
-                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1);
+                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
 }
 
 #define CONTEXT_CMD(method) NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceContext, \
@@ -993,13 +993,19 @@ static const uint16_t integer_texels[texel_count] = {
    0xff01, 0x0203, 0x4104, 0x0506, 0x0708, 0x8809, 0x0a0b, 0x0c0d, 0x0e0f, 0x1011, 0xabbb, 0xcdef,
 };
 
+static const uint32_t mip_target_texels[texel_count + tex_width / 2] = {
+   0xff160172, 0xff256282, 0xff3693a2, 0xff46b4b2, 0xff53c641, 0xffb07925,
+   0xffe6f791, 0xffc80a63, 0xff920d21, 0xffddfe74, 0xffce453b, 0xff8a920d,
+   0xff13579b, 0xff2468ac, /* level 1 */
+};
+
 static void
 write_probe_texture(uint64_t texture, const void *texels, uint32_t level,
                     uint32_t row_pitch, uint32_t size)
 {
    struct {
       struct npt_cmd_resource_update command;
-      uint8_t texels[sizeof(integer_texels)];
+      uint8_t texels[texel_count * sizeof(uint32_t)];
    } update = {
       .command = {
          .header = {
@@ -1110,7 +1116,7 @@ expect_description(const uint8_t *bytes, uint32_t position)
 
 static void
 expect_probe_texture_desc(uint8_t *bytes, uint64_t id, DXGI_FORMAT format, D3D11_USAGE usage,
-                          uint32_t bind, uint32_t cpu, uint32_t mips)
+                          uint32_t bind, uint32_t cpu, uint32_t mips, uint32_t misc)
 {
    const uint32_t offset = control_offset + reply_size;
    struct npt_cmd_set_reply_stream stream = {
@@ -1130,7 +1136,7 @@ expect_probe_texture_desc(uint8_t *bytes, uint64_t id, DXGI_FORMAT format, D3D11
       uint32_t desc[11];
       memcpy(desc, bytes + offset + sizeof(struct npt_reply_header) + sizeof(uint64_t), sizeof(desc));
       if (desc[0] == tex_width && desc[1] == tex_height && desc[2] == mips && desc[4] == format &&
-          desc[7] == usage && desc[8] == bind && desc[9] == cpu)
+          desc[7] == usage && desc[8] == bind && desc[9] == cpu && desc[10] == misc)
          return;
       usleep(1000);
    }
@@ -1223,16 +1229,23 @@ int main(int argc, char **argv)
             request_interface(bytes, immediate_id, video_context_id, &NPT_IID_ID3D11VideoContext,
                               NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
             create_probe_texture(sample_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_IMMUTABLE,
-                                 D3D11_BIND_SHADER_RESOURCE, 0, 2);
+                                 D3D11_BIND_SHADER_RESOURCE, 0, 2, 0);
             write_probe_texture(sample_texture_id, alpha_texels, 0, tex_width, texel_count);
             write_probe_texture(sample_texture_id, alpha_texels + texel_count, 1, tex_width / 2, tex_width / 2);
             create_probe_texture(staging_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_STAGING,
-                                 0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 1);
+                                 0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 1, 0);
             write_probe_texture(staging_texture_id, staging_texels, 0, tex_width, sizeof(staging_texels));
             create_probe_texture(integer_texture_id, DXGI_FORMAT_R16_UINT, D3D11_USAGE_DEFAULT,
-                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1);
+                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
             write_probe_texture(integer_texture_id, integer_texels, 0, tex_width * sizeof(uint16_t),
                                 sizeof(integer_texels));
+            create_probe_texture(mip_target_id, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 2,
+                                 D3D11_RESOURCE_MISC_GENERATE_MIPS);
+            write_probe_texture(mip_target_id, mip_target_texels, 0, tex_width * sizeof(uint32_t),
+                                texel_count * sizeof(uint32_t));
+            write_probe_texture(mip_target_id, mip_target_texels + texel_count, 1,
+                                tex_width / 2 * sizeof(uint32_t), tex_width / 2 * sizeof(uint32_t));
             create_bound_shader_view(bytes, sample_texture_id, shader_view_id, shader_view_slot, false);
             const D3D11_BUFFER_DESC raw = {
                .ByteWidth = 32, .Usage = D3D11_USAGE_DEFAULT,
@@ -1348,7 +1361,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 21 : 4) ||
+         if (state.graph.object_count != (draw ? 22 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes)) {
             fprintf(stderr, "Captured %u graph objects in %llu bytes\n",
                     state.graph.object_count, (unsigned long long)state.graph.state_size);
@@ -1410,11 +1423,14 @@ int main(int argc, char **argv)
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
             expect_probe_texture_desc(bytes, sample_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_IMMUTABLE,
-                                      D3D11_BIND_SHADER_RESOURCE, 0, 2);
+                                      D3D11_BIND_SHADER_RESOURCE, 0, 2, 0);
             expect_probe_texture_desc(bytes, staging_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_STAGING,
-                                      0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 1);
+                                      0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 1, 0);
             expect_probe_texture_desc(bytes, integer_texture_id, DXGI_FORMAT_R16_UINT, D3D11_USAGE_DEFAULT,
-                                      D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1);
+                                      D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
+            expect_probe_texture_desc(bytes, mip_target_id, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_USAGE_DEFAULT,
+                                      D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 2,
+                                      D3D11_RESOURCE_MISC_GENERATE_MIPS);
             expect_tessellation_shader(bytes, CONTEXT_CMD(HSGetShader), hull_id, NPT_OBJECT_TYPE_ID3D11HULLSHADER);
             expect_tessellation_shader(bytes, CONTEXT_CMD(DSGetShader), domain_id, NPT_OBJECT_TYPE_ID3D11DOMAINSHADER);
             bind_shader(CONTEXT_CMD(HSSetShader), 0);
@@ -1494,7 +1510,7 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 21 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 22 || state.graph.state_size != original_size)
                return 32;
             expect_graph_bytes(graph_memory, state.graph.state_size, buffer_data, sizeof(buffer_data),
                                "D3D11 constant buffer");
@@ -1504,6 +1520,8 @@ int main(int argc, char **argv)
                                "Staging A8 texture");
             expect_graph_bytes(graph_memory, state.graph.state_size, integer_texels, sizeof(integer_texels),
                                "R16_UINT texture");
+            expect_graph_bytes(graph_memory, state.graph.state_size, mip_target_texels, sizeof(mip_target_texels),
+                               "Mip generation render target");
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
             puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
             puts("draw-restore: Device5 returned the original immediate Context4 identity");
@@ -1512,6 +1530,7 @@ int main(int argc, char **argv)
             puts("draw-restore: original texture and buffer shader views survived in their pixel stage slots");
             puts("draw-restore: immutable and staging A8 textures retain their usage, mip levels and pixel data");
             puts("draw-restore: R16_UINT retains both bytes of each texel");
+            puts("draw-restore: the mip generation target retained its flag and both levels");
             puts("draw-restore: the original hull and domain shaders returned from their restored slots");
             puts("draw-restore: original input layout identity survived in its assembler binding");
          } else {

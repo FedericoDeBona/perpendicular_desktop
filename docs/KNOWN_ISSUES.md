@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — prima ripresa Direct3D nella main, verifica parziale.** Con v19 il file è stato completato e tutta la VM è terminata. Il frontend è rimasto nel ciclo di terminazione AppKit. Dopo la chiusura del solo frontend e la riapertura, il processo Direct3D originale ha prodotto un nuovo frame. Corretto il percorso di chiusura. Il tentativo con un documento non salvato ha rilevato una texture con flag `GENERATE_MIPS`. La v20 conserva il flag e i pixel nella prova mirata. [Evidenze](VERIFICATION.md#14-dicembre--prima-ripresa-direct3d-nella-vm-principale)
+
 **14 dicembre — texture intera R16 del compositore.** La candidata v18 cattura 20 contesti e rifiuta il contesto 7 su una superficie R16_UINT. La v19 conserva i due byte esatti del formato in una nuova istanza del renderer. Da verificare il ciclo completo nell’app principale. [Evidenze](VERIFICATION.md#14-dicembre--texture-intere-r16-del-compositore)
 
 **14 dicembre — texture con più mip level.** Il grafo v18 riprende tutti i pixel della catena di mip e conserva il livello o l’intervallo selezionato dalle viste. Prova circoscritta fra renderer nuovi superata. Bundle v18 installato nella posizione principale e in verifica sullo stesso disco Windows. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-più-livelli-di-dettaglio)
