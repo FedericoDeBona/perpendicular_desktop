@@ -21,6 +21,7 @@ enum {
    sample_texture_id = 61, shader_view_id = 63, shader_view_slot = 6, input_layout_id = 65,
    sample_buffer_id = 67, buffer_view_id = 69, buffer_view_slot = 7,
    fence_id = 71, fence_offset = 3000, fence_initial = 13, fence_resumed = 29,
+   staging_texture_id = 73, hull_id = 75, domain_id = 77,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -134,7 +135,8 @@ append64(uint8_t **cursor, uint64_t value)
 }
 
 static void
-create_probe_texture(uint64_t texture, DXGI_FORMAT format, uint32_t bind)
+create_probe_texture(uint64_t texture, DXGI_FORMAT format, D3D11_USAGE usage,
+                     uint32_t bind, uint32_t cpu_access)
 {
    uint64_t words[24] = {0};
    uint8_t *base = (void *)words;
@@ -148,9 +150,9 @@ create_probe_texture(uint64_t texture, DXGI_FORMAT format, uint32_t bind)
    append32(&cursor, format);
    append32(&cursor, 1); /* sample count */
    append32(&cursor, 0); /* sample quality */
-   append32(&cursor, D3D11_USAGE_DEFAULT);
+   append32(&cursor, usage);
    append32(&cursor, bind);
-   append32(&cursor, 0); /* CPU access */
+   append32(&cursor, cpu_access);
    append32(&cursor, 0); /* misc flags */
    append64(&cursor, 0); /* pInitialData absent */
    append64(&cursor, texture);
@@ -186,8 +188,8 @@ create_device(bool create_texture)
    submit(base, header->cmd_size);
 
    if (create_texture)
-      create_probe_texture(texture_id, DXGI_FORMAT_B8G8R8A8_UNORM,
-                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+      create_probe_texture(texture_id, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_USAGE_DEFAULT,
+                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0);
 }
 
 #define CONTEXT_CMD(method) NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceContext, \
@@ -520,14 +522,15 @@ create_bound_buffer(void)
 }
 
 static void
-expect_buffer_bytes(const void *image, size_t bytes)
+expect_graph_bytes(const void *image, size_t bytes, const void *expected, size_t size,
+                   const char *description)
 {
    const uint8_t *data = image;
-   for (size_t i = 0; i + sizeof(buffer_data) <= bytes; i++) {
-      if (!memcmp(data + i, buffer_data, sizeof(buffer_data)))
+   for (size_t i = 0; i + size <= bytes; i++) {
+      if (!memcmp(data + i, expected, size))
          return;
    }
-   fprintf(stderr, "D3D11 constant buffer contents were missing from the graph\n");
+   fprintf(stderr, "%s contents were missing from the restored graph\n", description);
    exit(36);
 }
 
@@ -721,6 +724,23 @@ expect_device5_context(uint8_t *bytes)
    expect_interface_reply(bytes, &get, sizeof(get), 0, immediate_id, immediate_id,
                           NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT4);
    release_object(immediate_id);
+}
+
+static void
+expect_tessellation_shader(uint8_t *bytes, uint32_t method, uint64_t id, unsigned type)
+{
+   struct {
+      struct npt_command_header header;
+      uint64_t requested_id, class_instances, class_count;
+   } get = {
+      .header = {
+         .cmd_type = method, .cmd_flags = NPT_CMD_FLAG_REPLY,
+         .object_id = immediate_id, .cmd_size = sizeof(get),
+      },
+      .requested_id = id + 100,
+   };
+   expect_interface_reply(bytes, &get, sizeof(get), 0, id, id, type);
+   release_object(id);
 }
 
 static void
@@ -964,8 +984,12 @@ static const uint8_t alpha_texels[texel_count] = {
    0x07, 0x18, 0x29, 0x3a, 0x4b, 0x5c, 0x6d, 0x7e, 0x8f, 0x90, 0xa1, 0xb2,
 };
 
+static const uint8_t staging_texels[texel_count] = {
+   0xc3, 0xb2, 0xa1, 0x90, 0x8f, 0x7e, 0x6d, 0x5c, 0x4b, 0x3a, 0x29, 0x18,
+};
+
 static void
-write_alpha_texture(void)
+write_alpha_texture(uint64_t texture, const uint8_t *texels)
 {
    struct {
       struct npt_cmd_resource_update command;
@@ -975,13 +999,13 @@ write_alpha_texture(void)
          .header = {
             .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_RESOURCE,
                                                NPT_TRANSPORT_RESOURCE_UPDATE),
-            .object_id = sample_texture_id,
+            .object_id = texture,
             .cmd_size = sizeof(update),
          },
          .row_pitch = tex_width, .byte_size = sizeof(alpha_texels), .context_id = immediate_id,
       },
    };
-   memcpy(update.texels, alpha_texels, sizeof(alpha_texels));
+   memcpy(update.texels, texels, sizeof(update.texels));
    submit(&update, update.command.header.cmd_size);
 }
 
@@ -1077,6 +1101,36 @@ expect_description(const uint8_t *bytes, uint32_t position)
       exit(10);
 }
 
+static void
+expect_alpha_texture_desc(uint8_t *bytes, uint64_t id, D3D11_USAGE usage,
+                          uint32_t bind, uint32_t cpu)
+{
+   const uint32_t offset = control_offset + reply_size;
+   struct npt_cmd_set_reply_stream stream = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                            NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+         .cmd_size = sizeof(stream),
+      },
+      .res_id = resource_id, .offset = offset, .size = reply_size,
+   };
+   struct npt_command_header get = texture_description();
+   get.object_id = id;
+   memset(bytes + offset, 0, reply_size);
+   submit(&stream, sizeof(stream));
+   submit(&get, sizeof(get));
+   for (unsigned i = 0; i < 500; ++i) {
+      uint32_t desc[11];
+      memcpy(desc, bytes + offset + sizeof(struct npt_reply_header) + sizeof(uint64_t), sizeof(desc));
+      if (desc[0] == tex_width && desc[1] == tex_height && desc[4] == DXGI_FORMAT_A8_UNORM &&
+          desc[7] == usage && desc[8] == bind && desc[9] == cpu)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Restored texture descriptor differs for object %llu\n", (unsigned long long)id);
+   exit(38);
+}
+
 static struct virgl_renderer_neptune_ring_state
 freeze_rings(const void *metadata, struct virgl_renderer_neptune_reply_stream_state *control)
 {
@@ -1106,7 +1160,7 @@ int main(int argc, char **argv)
    const bool graph = draw || strncmp(argv[1], "graph-", 6) == 0;
    const char *action = argv[1] + (draw ? 5 : graph ? 6 : 0);
    const bool save = strcmp(action, "save") == 0;
-   if ((!save && strcmp(action, "restore") != 0) || argc != (draw && save ? 5 : 3))
+   if ((!save && strcmp(action, "restore") != 0) || argc != (draw && save ? 7 : 3))
       return 1;
 
    check(virgl_renderer_init(&cookie, VIRGL_RENDERER_NEPTUNE | VIRGL_RENDERER_NO_VIRGL |
@@ -1161,8 +1215,12 @@ int main(int argc, char **argv)
                               NPT_OBJECT_TYPE_ID3D11VIDEODEVICE);
             request_interface(bytes, immediate_id, video_context_id, &NPT_IID_ID3D11VideoContext,
                               NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
-            create_probe_texture(sample_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
-            write_alpha_texture();
+            create_probe_texture(sample_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_IMMUTABLE,
+                                 D3D11_BIND_SHADER_RESOURCE, 0);
+            write_alpha_texture(sample_texture_id, alpha_texels);
+            create_probe_texture(staging_texture_id, DXGI_FORMAT_A8_UNORM, D3D11_USAGE_STAGING,
+                                 0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE);
+            write_alpha_texture(staging_texture_id, staging_texels);
             create_bound_shader_view(bytes, sample_texture_id, shader_view_id, shader_view_slot, false);
             const D3D11_BUFFER_DESC raw = {
                .ByteWidth = 32, .Usage = D3D11_USAGE_DEFAULT,
@@ -1176,6 +1234,12 @@ int main(int argc, char **argv)
             create_bound_rasterizer();
             create_bound_input_layout(argv[3]);
             create_draw_pipeline(argv[3], argv[4]);
+            create_shader(argv[5], NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                                                NPT_METHOD_ID3D11Device_CreateHullShader), hull_id);
+            create_shader(argv[6], NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                                                NPT_METHOD_ID3D11Device_CreateDomainShader), domain_id);
+            bind_shader(CONTEXT_CMD(HSSetShader), hull_id);
+            bind_shader(CONTEXT_CMD(DSSetShader), domain_id);
          }
          expect_bound_target(bytes); /* hold a second registration of view_id */
          if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph) == 0)
@@ -1272,7 +1336,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 17 : 4) ||
+         if (state.graph.object_count != (draw ? 20 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes)) {
             fprintf(stderr, "Captured %u graph objects in %llu bytes\n",
                     state.graph.object_count, (unsigned long long)state.graph.state_size);
@@ -1333,6 +1397,14 @@ int main(int argc, char **argv)
             expect_input_layout(bytes);
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
+            expect_alpha_texture_desc(bytes, sample_texture_id, D3D11_USAGE_IMMUTABLE,
+                                      D3D11_BIND_SHADER_RESOURCE, 0);
+            expect_alpha_texture_desc(bytes, staging_texture_id, D3D11_USAGE_STAGING,
+                                      0, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE);
+            expect_tessellation_shader(bytes, CONTEXT_CMD(HSGetShader), hull_id, NPT_OBJECT_TYPE_ID3D11HULLSHADER);
+            expect_tessellation_shader(bytes, CONTEXT_CMD(DSGetShader), domain_id, NPT_OBJECT_TYPE_ID3D11DOMAINSHADER);
+            bind_shader(CONTEXT_CMD(HSSetShader), 0);
+            bind_shader(CONTEXT_CMD(DSSetShader), 0);
          }
       } else {
          struct virgl_renderer_neptune_texture_state invalid = state.texture;
@@ -1408,26 +1480,22 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 17 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 20 || state.graph.state_size != original_size)
                return 32;
-            expect_buffer_bytes(graph_memory, state.graph.state_size);
-            struct virgl_renderer_neptune_texture_state alpha = state.texture;
-            alpha.texture_id = sample_texture_id;
-            memset(transfer, 0, texel_count * sizeof(uint32_t));
-            check(virgl_renderer_neptune_transfer_texture(context_id, false, &alpha),
-                  "read restored alpha texture");
-            if (alpha.format != DXGI_FORMAT_A8_UNORM ||
-                memcmp(transfer, alpha_texels, sizeof(alpha_texels))) {
-               fprintf(stderr, "Restored A8 texture differs from its original contents\n");
-               return 38;
-            }
+            expect_graph_bytes(graph_memory, state.graph.state_size, buffer_data, sizeof(buffer_data),
+                               "D3D11 constant buffer");
+            expect_graph_bytes(graph_memory, state.graph.state_size, alpha_texels, sizeof(alpha_texels),
+                               "Immutable A8 texture");
+            expect_graph_bytes(graph_memory, state.graph.state_size, staging_texels, sizeof(staging_texels),
+                               "Staging A8 texture");
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
             puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
             puts("draw-restore: Device5 returned the original immediate Context4 identity");
             puts("draw-restore: the original fence returned its saved value and published a new completion");
             puts("draw-restore: constant buffer binding and bytes survived in the resumed worker");
             puts("draw-restore: original texture and buffer shader views survived in their pixel stage slots");
-            puts("draw-restore: the alpha texture retains its original format and packed pixel data");
+            puts("draw-restore: immutable and staging A8 textures retain their original usage and pixel data");
+            puts("draw-restore: the original hull and domain shaders returned from their restored slots");
             puts("draw-restore: original input layout identity survived in its assembler binding");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");

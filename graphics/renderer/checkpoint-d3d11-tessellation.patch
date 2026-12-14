@@ -1,0 +1,159 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 50d35e6..7e1ada1 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -27,5 +27,6 @@ struct npt_d3d11_record {
+       struct {
+          uint32_t targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+-         uint32_t vertex_shader, pixel_shader, topology, viewports, scissors;
++         uint32_t vertex_shader, pixel_shader, hull_shader, domain_shader;
++         uint32_t topology, viewports, scissors;
+       } pipeline;
+       uint32_t creation_bytes;
+@@ -52,4 +53,5 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
++   NPT_OBJECT_TYPE_ID3D11HULLSHADER, NPT_OBJECT_TYPE_ID3D11DOMAINSHADER,
+    NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT, NPT_OBJECT_TYPE_ID3D11FENCE,
+    NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE,
+@@ -86,4 +88,6 @@ npt_d3d11_has_creation_data(uint32_t type)
+    return type == NPT_OBJECT_TYPE_ID3D11VERTEXSHADER ||
+           type == NPT_OBJECT_TYPE_ID3D11PIXELSHADER ||
++          type == NPT_OBJECT_TYPE_ID3D11HULLSHADER ||
++          type == NPT_OBJECT_TYPE_ID3D11DOMAINSHADER ||
+           type == NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT;
+ }
+@@ -397,4 +401,18 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+    if (pixel)
+       npt_com_release(pixel);
++   classes = 0;
++   ID3D11HullShader *hull = NULL;
++   NPT_D3D11_METHOD(object, ID3D11DeviceContext_HSGetShader)(object, &hull, NULL, &classes);
++   record->data.pipeline.hull_shader = npt_d3d11_saved_index(indices, hull);
++   ok = !classes && (!hull || record->data.pipeline.hull_shader) && ok;
++   if (hull)
++      npt_com_release(hull);
++   classes = 0;
++   ID3D11DomainShader *domain = NULL;
++   NPT_D3D11_METHOD(object, ID3D11DeviceContext_DSGetShader)(object, &domain, NULL, &classes);
++   record->data.pipeline.domain_shader = npt_d3d11_saved_index(indices, domain);
++   ok = !classes && (!domain || record->data.pipeline.domain_shader) && ok;
++   if (domain)
++      npt_com_release(domain);
+    if (!ok)
+       return false;
+@@ -1246,4 +1264,24 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       return shader;
+    }
++   case NPT_OBJECT_TYPE_ID3D11HULLSHADER: {
++      const size_t size = record->data.creation_bytes;
++      ID3D11HullShader *shader = NULL;
++      if (size > capacity - *offset || memcmp(pixels + *offset, "DXBC", 4) ||
++          NPT_FAILED(NPT_D3D11_METHOD(parent, ID3D11Device_CreateHullShader)(
++             parent, pixels + *offset, size, NULL, &shader)))
++         return NULL;
++      *offset += size;
++      return shader;
++   }
++   case NPT_OBJECT_TYPE_ID3D11DOMAINSHADER: {
++      const size_t size = record->data.creation_bytes;
++      ID3D11DomainShader *shader = NULL;
++      if (size > capacity - *offset || memcmp(pixels + *offset, "DXBC", 4) ||
++          NPT_FAILED(NPT_D3D11_METHOD(parent, ID3D11Device_CreateDomainShader)(
++             parent, pixels + *offset, size, NULL, &shader)))
++         return NULL;
++      *offset += size;
++      return shader;
++   }
+    case NPT_OBJECT_TYPE_ID3D11TEXTURE2D: {
+       const D3D11_TEXTURE2D_DESC desc = {
+@@ -1327,4 +1365,6 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11VERTEXSHADER:
+       case NPT_OBJECT_TYPE_ID3D11PIXELSHADER:
++      case NPT_OBJECT_TYPE_ID3D11HULLSHADER:
++      case NPT_OBJECT_TYPE_ID3D11DOMAINSHADER:
+       case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE:
+       case NPT_OBJECT_TYPE_ID3D11BUFFER:
+@@ -1384,6 +1424,12 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+              r->data.pipeline.topology > D3D_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)
+             goto done;
+-         const uint32_t shaders[] = {r->data.pipeline.vertex_shader, r->data.pipeline.pixel_shader};
+-         const uint32_t types[] = {NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER};
++         const uint32_t shaders[] = {
++            r->data.pipeline.vertex_shader, r->data.pipeline.pixel_shader,
++            r->data.pipeline.hull_shader, r->data.pipeline.domain_shader,
++         };
++         const uint32_t types[] = {
++            NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
++            NPT_OBJECT_TYPE_ID3D11HULLSHADER, NPT_OBJECT_TYPE_ID3D11DOMAINSHADER,
++         };
+          for (unsigned stage = 0; stage < ARRAY_SIZE(shaders); stage++) {
+             const uint32_t index = shaders[stage];
+@@ -1639,4 +1685,10 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+       NPT_D3D11_METHOD(context, ID3D11DeviceContext_PSSetShader)(
+          context, pixel ? objects[pixel - 1] : NULL, NULL, 0);
++      const uint32_t hull = r->data.pipeline.hull_shader;
++      const uint32_t domain = r->data.pipeline.domain_shader;
++      NPT_D3D11_METHOD(context, ID3D11DeviceContext_HSSetShader)(
++         context, hull ? objects[hull - 1] : NULL, NULL, 0);
++      NPT_D3D11_METHOD(context, ID3D11DeviceContext_DSSetShader)(
++         context, domain ? objects[domain - 1] : NULL, NULL, 0);
+       NPT_D3D11_METHOD(context, ID3D11DeviceContext_IASetPrimitiveTopology)(
+          context, r->data.pipeline.topology);
+diff --git a/src/neptune/npt_overrides_shared_handle.c b/src/neptune/npt_overrides_shared_handle.c
+index 297268e..8f6c29a 100644
+--- a/src/neptune/npt_overrides_shared_handle.c
++++ b/src/neptune/npt_overrides_shared_handle.c
+@@ -162,4 +162,34 @@ record_ID3D11Device_CreatePixelShader(
+ }
+ 
++static HRESULT
++record_ID3D11Device_CreateHullShader(
++   struct npt_dispatch_context *dispatch,
++   struct npt_command_ID3D11Device_CreateHullShader *args,
++   PFN_ID3D11Device_CreateHullShader original)
++{
++   const HRESULT hr = original(args->_self, args->pShaderBytecode, args->BytecodeLength,
++                               args->pClassLinkage, args->ppHullShader);
++   if (NPT_SUCCEEDED(hr) && args->ppHullShader && !args->pClassLinkage)
++      npt_context_record_d3d11_creation(npt_context_from_dispatch(dispatch),
++         args->_guest_id_ppHullShader, *args->ppHullShader,
++         NPT_OBJECT_TYPE_ID3D11HULLSHADER, args->pShaderBytecode, args->BytecodeLength);
++   return hr;
++}
++
++static HRESULT
++record_ID3D11Device_CreateDomainShader(
++   struct npt_dispatch_context *dispatch,
++   struct npt_command_ID3D11Device_CreateDomainShader *args,
++   PFN_ID3D11Device_CreateDomainShader original)
++{
++   const HRESULT hr = original(args->_self, args->pShaderBytecode, args->BytecodeLength,
++                               args->pClassLinkage, args->ppDomainShader);
++   if (NPT_SUCCEEDED(hr) && args->ppDomainShader && !args->pClassLinkage)
++      npt_context_record_d3d11_creation(npt_context_from_dispatch(dispatch),
++         args->_guest_id_ppDomainShader, *args->ppDomainShader,
++         NPT_OBJECT_TYPE_ID3D11DOMAINSHADER, args->pShaderBytecode, args->BytecodeLength);
++   return hr;
++}
++
+ static HRESULT
+ record_ID3D11Device_CreateInputLayout(
+@@ -183,4 +213,6 @@ struct npt_dispatch_id3d11device_overrides npt_id3d11device_overrides = {
+    .CreateVertexShader = record_ID3D11Device_CreateVertexShader,
+    .CreatePixelShader = record_ID3D11Device_CreatePixelShader,
++   .CreateHullShader = record_ID3D11Device_CreateHullShader,
++   .CreateDomainShader = record_ID3D11Device_CreateDomainShader,
+ };
+ 
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 7b649ae..f33a05a 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 14u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 15u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob

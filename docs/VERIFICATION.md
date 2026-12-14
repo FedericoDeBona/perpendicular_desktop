@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Texture immutabili, staging e shader di tassellazione
+
+- **Componenti.** Il [grafo v14](../graphics/renderer/checkpoint-d3d11-texture-usage.patch) riprende texture immutabili e di staging con gli attributi di accesso CPU e GPU e i pixel originali. Il [grafo v15](../graphics/renderer/checkpoint-d3d11-tessellation.patch) ricrea gli shader Hull e Domain dal bytecode iniziale e ripristina le associazioni agli stadi. I casi corrispondono ai rifiuti misurati nella main con il grafo v13.
+- **Prova mirata, PASS circoscritto.** Il worker nuovo riferisce gli attributi delle due texture A8 originali e ne acquisisce di nuovo gli stessi pixel. Gli stadi restituiscono gli ID originali dei due shader. Dopo il controllo dei binding, una draw indipendente modifica i pixel attesi. Ricompilati i quattro shader di prova dai sorgenti condivisi, tutti conformi ai digest della ricetta.
+- **App principale.** QEMU v6 e grafo v15 costruiti e avviati nella .114 con override temporaneo. Prova del ciclo Windows in corso. Log e ricevute locali in `QA/vmstate-windows-detached-20261214-4IU8ZW/renderer-v15`.
+
 ## 14 dicembre — Superfici tipizzate nel contesto di copia VirGL2
 
 - **App principale, grafo v13.** Nella .114 con override temporaneo l’intestazione `0xa0031` identifica il comando `PIPE_RESOURCE_SET_TYPE` di VirGL2. La cattura rifiuta quel contesto e altri grafi con texture immutabili (BGRA e A8), texture A8 di staging e shader Hull e Domain. Il grafo del desktop enumera 770 oggetti su 772. Dopo 26,949 s la sessione torna in esecuzione. Stesso documento con testo non salvato e stesso processo Direct3D con nuovo fotogramma da blu a verde.

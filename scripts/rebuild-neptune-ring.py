@@ -44,7 +44,8 @@ def main():
     pins = json.loads((RENDERER / 'restore-drained-ring.json').read_text())
     shader_paths = []
     if args.shader_directory:
-        for name in ('checkpoint-vs.dxbc', 'checkpoint-ps.dxbc'):
+        for name in ('checkpoint-vs.dxbc', 'checkpoint-ps.dxbc', 'checkpoint-hs.dxbc',
+                     'checkpoint-ds.dxbc'):
             path = args.shader_directory.resolve(strict=True) / name
             if digest(path) != pins['shader_fixture'][name]:
                 raise ValueError('Different draw fixture bytecode: ' + name)
@@ -105,7 +106,9 @@ def main():
                                              'checkpoint-d3d11-input-layout.patch',
                                              'checkpoint-d3d11-view-diagnostics.patch',
                                              'checkpoint-d3d11-buffer-views.patch', 'checkpoint-d3d11-fences.patch',
-                                             'checkpoint-d3d11-alpha-textures.patch')]
+                                             'checkpoint-d3d11-alpha-textures.patch',
+                                             'checkpoint-d3d11-texture-usage.patch',
+                                             'checkpoint-d3d11-tessellation.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:

@@ -68,11 +68,11 @@ binding, la topologia, i viewport e gli scissor del contesto immediato. Il
 nuovo worker può eseguire un altro `Draw` senza ricreare gli shader dal guest.
 
 Per ripetere la prova, compila `compile-checkpoint-shaders.c` con
-`clang --target=i686-pc-windows-msvc -O2 -c`. Collega l'oggetto con
-`lld -flavor link /subsystem:console /entry:entry /nodefaultlib` e le librerie
-di importazione x86 `d3dcompiler.lib` e `kernel32.Lib` del Windows SDK.
+`clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -c`.
+Collega l'oggetto con `lld -flavor link /machine:x64 /subsystem:console /entry:entry /nodefaultlib`
+e le librerie di importazione x64 di `d3dcompiler_47.dll` e `kernel32.dll`.
 Esegui il binario con Wine 11.0 in una directory privata che contenga
-`checkpoint-draw.hlsl`. Passa la directory con i due file DXBC risultanti
+`checkpoint-draw.hlsl` e `checkpoint-tessellation.hlsl`. Passa la directory con i quattro file DXBC risultanti
 a `rebuild-neptune-ring.py --shader-directory`. Il builder verifica i
 digest pinned e passa al secondo worker solo il file di checkpoint.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-di-un-draw-d3d11-con-shader-attivi)

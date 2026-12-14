@@ -414,10 +414,9 @@ index 479ddae..1583987 100644
 +    perp_virgl_track_copy_work(g, t3d.hdr.ctx_id, NULL, 0, ret);
  }
  
-@@ -884,5 +890,5 @@ virgl_cmd_transfer_from_host_3d(VirtIOGPU *g,
+@@ -884,4 +890,4 @@ virgl_cmd_transfer_from_host_3d(VirtIOGPU *g,
                                                 (struct virgl_box *)&tf3d.box,
                                                 tf3d.offset, NULL, 0);
 -    perp_virgl_track_copy_work(tf3d.hdr.ctx_id, NULL, 0, ret);
 +    perp_virgl_track_copy_work(g, tf3d.hdr.ctx_id, NULL, 0, ret);
  }
- 

@@ -11,7 +11,7 @@ struct BlobVTable {
     void *AddRef;
     unsigned (__stdcall *Release)(Blob *);
     void *(__stdcall *GetBufferPointer)(Blob *);
-    unsigned (__stdcall *GetBufferSize)(Blob *);
+    __SIZE_TYPE__ (__stdcall *GetBufferSize)(Blob *);
 };
 struct Blob { const struct BlobVTable *vt; };
 
@@ -40,13 +40,21 @@ static void compile(const char *entry, const char *profile, const char *path)
     blob->vt->Release(blob);
 }
 
-void entry(void)
+static void load_source(const char *path)
 {
-    void *file = CreateFileA("checkpoint-draw.hlsl", GENERIC_READ, 1, 0, OPEN_EXISTING, 0, 0);
+    void *file = CreateFileA(path, GENERIC_READ, 1, 0, OPEN_EXISTING, 0, 0);
     if (file == (void *)-1 || !ReadFile(file, source, sizeof(source), &size, 0) ||
         size == 0 || size == sizeof(source) || !CloseHandle(file))
         ExitProcess(2);
+}
+
+void entry(void)
+{
+    load_source("checkpoint-draw.hlsl");
     compile("vertex_main", "vs_5_0", "checkpoint-vs.dxbc");
     compile("pixel_main", "ps_5_0", "checkpoint-ps.dxbc");
+    load_source("checkpoint-tessellation.hlsl");
+    compile("hull_main", "hs_5_0", "checkpoint-hs.dxbc");
+    compile("domain_main", "ds_5_0", "checkpoint-ds.dxbc");
     ExitProcess(0);
 }

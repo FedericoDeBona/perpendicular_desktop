@@ -26,9 +26,11 @@
   },
   "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422",
   "texture_state_version": 1,
-  "d3d11_state_version": 13,
+  "d3d11_state_version": 15,
   "shader_fixture": {
     "checkpoint-vs.dxbc": "05d0bcb70b1fabc9b0dc0cba24b3339cad62919e3ee223ca028bf5e657f46c9c",
-    "checkpoint-ps.dxbc": "0d86e9e8fdbda1e1b7a72e610e44b80b4146bdd3a6c4fdfe3b56f8407537e96c"
+    "checkpoint-ps.dxbc": "0d86e9e8fdbda1e1b7a72e610e44b80b4146bdd3a6c4fdfe3b56f8407537e96c",
+    "checkpoint-hs.dxbc": "6b4e03c620a67586805325c35b238e27f547a6dd047066ed70ad0452bab0b6b5",
+    "checkpoint-ds.dxbc": "8ab02328983862c4c048f68b40d529c96ac72f32c5d6fbcafaaef940116d7b18"
   }
 }
