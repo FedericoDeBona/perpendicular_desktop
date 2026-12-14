@@ -1109,6 +1109,8 @@ Il pacchetto LinkManager11.9 esaminato contiene driver Intel, non caricabili inv
 
 ## TODO-025 — Ibernazione e ripresa della VM
 
+**14 dicembre — ⌘Q e uscita con scelta, verificata la sospensione nella main.** Il popup propone salvataggio predefinito, spegnimento normale, forzato e Annulla. Completati sfocatura Metal, indicatore di attività e ritorno alla stessa sessione dal nuovo comando. Nessun clone. Restano da provare le due scelte di spegnimento in una sessione sacrificabile, con uscita solo dopo l'arresto confermato. Resta distinta la verifica della ripresa dopo spegnimento fisico del Mac. [Evidenza](VERIFICATION.md#uscita-con-scelta)
+
 **14 dicembre — renderer v21 distribuito e verificato nella main.** Due salvataggi dal menu con grafica 3D e banda di 4 GiB/s. Il primo è stato ricaricato, preservando il processo di Blocco note, il testo non salvato e il processo Direct3D, che ha continuato a renderizzare. Il secondo è su disco con app e VM chiuse. Prossimo passo, spegnere e riaccendere il Mac e verificare la stessa sessione usando gli identificativi e il testo registrati. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)
 
 **14 dicembre — correzione del renderer verificata nella prova mirata.** Dopo l’installazione del budget aggiornato, la main è arrivata alla cattura D3D11 e ha riprodotto il rifiuto della texture condivisa 384×416. Il renderer v21 conserva la texture dopo il rilascio del suo export e la prova sintetica verifica i pixel a una nuova esportazione. Prossimo passo, installare il bundle firmato e ripetere il ciclo dal menu nella main. Resta il criterio dello spegnimento fisico del Mac. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)

@@ -2,7 +2,9 @@
 
 **14 dicembre — verifiche Windows direttamente nell’app principale.** Su richiesta dell’utente, le verifiche di sospensione e ripresa proseguono nell’installazione canonica e sulla VM principale. Le prove mirate sui singoli componenti usano dati sintetici. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 
-**14 dicembre — comando manuale nella barra dei menu.** L'utente richiede di avviare la sospensione persistente da una voce esplicita, proposta come «Salva stato e chiudi». La scorciatoia ⌘Q esce dal criterio di verifica. Restano richiesti il rilascio delle risorse e la ripresa della stessa sessione con il 3D attivo nella VM principale. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
+**14 dicembre — requisito aggiornato per ⌘Q e Esci.** Con la VM accesa, sfocare il desktop e chiedere come uscire. «Salva stato e chiudi» è la scelta blu predefinita con Invio. Offrire anche spegnimento normale, forzato e Annulla con Esc. Mostrare un indicatore durante il salvataggio, chiudere dopo conferma e riprendere la stessa sessione 3D alla riapertura. Il comando diretto dal menu rimane disponibile. La X continua a chiudere solo la finestra. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
+
+**14 dicembre — requisito precedente sul comando manuale nella barra dei menu.** L'utente richiede di avviare la sospensione persistente da una voce esplicita, proposta come «Salva stato e chiudi». La scorciatoia ⌘Q esce dal criterio di verifica. Restano richiesti il rilascio delle risorse e la ripresa della stessa sessione con il 3D attivo nella VM principale. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 
 **14 dicembre — obiettivo attivo sulla VM principale.** Dopo Esci o ⌘Q e la terminazione dei processi VM, la riapertura di Perpendicular deve recuperare automaticamente il documento non salvato e l'app 3D già in esecuzione. La verifica deve includere nuovo input e rendering accelerato nella stessa sessione. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 

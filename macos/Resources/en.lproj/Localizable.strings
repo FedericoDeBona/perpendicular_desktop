@@ -322,5 +322,6 @@
 "Impossibile uscire in sicurezza" = "Couldn’t quit safely";
 "Il salvataggio della sessione su disco non è ancora disponibile. Annulla per tenere aperta la sessione." = "Saving the session to disk is currently unavailable. Cancel to keep the session open.";
 "Lo spegnimento di Windows non è confermato. Controlla il desktop Windows." = "Windows has not confirmed shutdown. Check the Windows desktop.";
-"Spegnere Windows e uscire?" = "Shut down Windows and quit?";
-"Spegni ed esci" = "Shut Down and Quit";
+"Uscire da Perpendicular?" = "Quit Perpendicular?";
+"Salva lo stato per ritrovare le app e i documenti aperti alla riapertura." = "Save the session to return to your open apps and documents next time.";
+"Forzando lo spegnimento puoi perdere le modifiche non salvate." = "Forcing Windows to shut down may cause you to lose unsaved changes.";

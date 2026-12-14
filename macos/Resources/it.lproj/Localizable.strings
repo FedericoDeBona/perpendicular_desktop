@@ -322,5 +322,6 @@
 "Impossibile uscire in sicurezza" = "Impossibile uscire in sicurezza";
 "Il salvataggio della sessione su disco non è ancora disponibile. Annulla per tenere aperta la sessione." = "Il salvataggio della sessione su disco non è ancora disponibile. Annulla per tenere aperta la sessione.";
 "Lo spegnimento di Windows non è confermato. Controlla il desktop Windows." = "Lo spegnimento di Windows non è confermato. Controlla il desktop Windows.";
-"Spegnere Windows e uscire?" = "Spegnere Windows e uscire?";
-"Spegni ed esci" = "Spegni ed esci";
+"Uscire da Perpendicular?" = "Uscire da Perpendicular?";
+"Salva lo stato per ritrovare le app e i documenti aperti alla riapertura." = "Salva lo stato per ritrovare le app e i documenti aperti alla riapertura.";
+"Forzando lo spegnimento puoi perdere le modifiche non salvate." = "Forzando lo spegnimento puoi perdere le modifiche non salvate.";

@@ -1,5 +1,13 @@
 # Diario delle verifiche
 
+<a id="uscita-con-scelta"></a>
+## 14 dicembre — Uscita con scelta da ⌘Q nella main
+
+- **Implementazione.** Il pannello modale offre quattro scelte. Invio salva e chiude, Esc annulla. La sfocatura Metal usa una texture separata durante il pannello. Il comando diretto di salvataggio usa lo stesso indicatore. Lo spegnimento normale attende conferma per 45 secondi senza passare al forzato.
+- **Distribuzione.** Ricompilati frontend Swift e cataloghi italiano e inglese. Firma e controlli CPU, memoria, OpenGL, x86, video e Neptune superati. Confrontati bundle canonico e runtime della sessione sospesa. Verificati QEMU, server e libreria grafica effettivi e i sei componenti delle cartelle dentro Windows. Nessun clone. Invariato il problema JSON delle cartelle già registrato.
+- **Prima prova.** Visibili le quattro scelte, il pulsante blu, lo spinner e il testo di salvataggio. Annulla ed Esc restituiscono il desktop. La sfocatura AppKit copriva il video con uno sfondo scuro. Invio ha salvato 3.606.399.729 byte e chiuso la VM, ma il pannello è rimasto aperto. Terminato manualmente il solo frontend dopo la verifica di stato, metadati e uscita di QEMU, TPM e renderer. Ripresa riuscita.
+- **Prova dopo la correzione.** Desktop visibilmente sfocato dietro al popup, Esc, nuovo ⌘Q e Invio. Stato di 3.661.669.361 byte con metadati e uscita autonoma di tutti i processi sorgente, frontend incluso. Riapertura della canonica con nuovi processi host, QMP completed, Windows collegato e video nativo attivo. I primi controlli dei processi guest, durante la riconnessione, non hanno restituito dati utilizzabili. Ripetuti a collegamento stabilito, hanno confermato identici PID e tempi di avvio di Explorer e DWM nelle due riprese. Infine il comando diretto dal menu ha salvato 3.625.400.295 byte e chiuso tutti i processi. VM lasciata sospesa. Nessuna prova dei due spegnimenti dal popup o del riavvio fisico del Mac.
+
 ## 14 dicembre — Finestra PowerShell durante la riconnessione delle cartelle
 
 - **Confronto sulla VM principale.** Avvio del task registrato sullo stesso profilo e sulla stessa richiesta. Il campionamento delle finestre visibili con EnumWindows e IsWindowVisible, con pause di 10 ms fino alla nuova risposta, ha rilevato una console con il task preesistente (12,12 s) e nessuna con l’avviatore ARM64 (2,86 s). I tempi comprendono la ricerca del task e si riferiscono a una prova per configurazione. Entrambe riportano i quattro errori JSON già noti.

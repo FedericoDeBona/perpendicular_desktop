@@ -49,7 +49,7 @@ xcrun swiftc -swift-version 6 -O -parse-as-library -target arm64-apple-macosx14.
     -import-objc-header macos/NativeTransport/bridge.h .build/native-transport.o \
     macos/RuntimeStore.swift macos/PipelineTrace.swift macos/NativeGraphics.swift macos/NativeDisplay.swift macos/DesktopConnection.swift macos/DesktopWindow.swift \
     macos/VirtualMachine.swift macos/SharedFolders.swift macos/SambaServer.swift macos/SharedFolderIntegration.swift macos/MachineControl.swift macos/MachineCheckpoint.swift macos/MachineSettings.swift macos/MachineSettingsPanel.swift macos/NetworkSettings.swift macos/NetworkSettingsPanel.swift macos/MemoryUnplugProgress.swift macos/MemoryReleaseBudget.swift macos/MemoryControl.swift macos/GuestBridge.swift macos/MacLocalControl.swift macos/HostDisplay.swift \
-    macos/CPUControl.swift macos/WindowRenderer.swift macos/Localization.swift macos/LauncherStatus.swift macos/Launcher.swift macos/App.swift \
+    macos/CPUControl.swift macos/WindowRenderer.swift macos/Localization.swift macos/LauncherStatus.swift macos/Launcher.swift macos/QuitSheet.swift macos/App.swift \
     -o "$app/Contents/MacOS/Perpendicular"
 cp "$guest" guest/install.ps1 guest/install.cmd "$app/Contents/Resources/Guest/"
 cp guest/apply-shared-folders.ps1 guest/configure-shared-folders.ps1 guest/connect-shared-folders.ps1 guest/retire-shared-files.ps1 guest/configure-smb-cache.ps1 guest/install-shared-folders.ps1 "$app/Contents/Resources/Guest/"

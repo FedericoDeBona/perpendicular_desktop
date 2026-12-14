@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import MetalPerformanceShaders
 import QuartzCore
 
 // CAMetalLayer is not Sendable. This bridge transfers only its blocking
@@ -29,6 +30,8 @@ final class WindowRenderer {
     private let queue:any MTLCommandQueue
     private let pipeline:any MTLRenderPipelineState
     private var texture:(any MTLTexture)?
+    private var blur:MPSImageGaussianBlur?
+    private var blurredTexture:(any MTLTexture)?
     private var external:NativeDisplayFrame?
     private var nativeCache=false
     private let opaque:Bool
@@ -103,6 +106,14 @@ final class WindowRenderer {
         layer.presentsWithTransaction=false
         PipelineTrace.record("presenter-config",traceRenderer,["directFrameDispatch":FrameDelivery.direct,"displaySync":layer.displaySyncEnabled])
     }
+    func setBlurred(_ enabled:Bool){
+        guard enabled != (blur != nil) else{return}
+        blur=enabled ? MPSImageGaussianBlur(device:device,sigma:18):nil
+        blur?.edgeMode = .clamp
+        blurredTexture=nil
+        dirty=true;draw()
+    }
+
     func resize(_ bounds:NSSize,scale:Double){
         let next=CGSize(width:max(1,(bounds.width*scale).rounded()),height:max(1,(bounds.height*scale).rounded()))
         guard targetDrawableSize != next || targetScale != scale else{return}
@@ -203,6 +214,19 @@ final class WindowRenderer {
             }
             uploaded=revision
         }
+        // Blur only our presentation copy. Keep the cached source intact for
+        // Cancel, even when Windows is idle and sends no new frame.
+        if let blur {
+            if blurredTexture?.width != width || blurredTexture?.height != height {
+                let descriptor=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:width,height:height,mipmapped:false)
+                descriptor.storageMode = .private
+                descriptor.usage=[.shaderRead,.shaderWrite]
+                blurredTexture=device.makeTexture(descriptor:descriptor)
+            }
+            if let blurredTexture {
+                blur.encode(commandBuffer:command,sourceTexture:sampledTexture,destinationTexture:blurredTexture)
+            }
+        }
         let pass=MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture=drawable.texture
         pass.colorAttachments[0].loadAction = .clear;pass.colorAttachments[0].storeAction = .store
@@ -212,7 +236,7 @@ final class WindowRenderer {
         var scale=SIMD2<Float>(Float(image.width/drawableSize.width),Float(image.height/drawableSize.height))
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&scale,length:MemoryLayout<SIMD2<Float>>.size,index:0)
-        encoder.setFragmentTexture(sampledTexture,index:0)
+        encoder.setFragmentTexture(blurredTexture ?? sampledTexture,index:0)
         var forceOpaque:UInt32=opaque ? 1:0
         encoder.setFragmentBytes(&forceOpaque,length:MemoryLayout<UInt32>.size,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)

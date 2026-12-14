@@ -1219,6 +1219,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — uscita da ⌘Q aggiornata nella main.** Rimosso l'avviso obsoleto che negava la disponibilità del salvataggio. La prima prova ha lasciato il frontend aperto a stato già scritto. Il pannello ora si chiude prima della richiesta finale di uscita. Verificati uscita autonoma, ripresa con video nativo e successiva sospensione dal menu. Resta aperto il ciclo con spegnimento fisico del Mac. [Evidenza](VERIFICATION.md#uscita-con-scelta)
+
 **14 dicembre — correzione v21 verificata nella main.** Il compositore ha salvato due texture dopo il rilascio del loro export. Il ciclo dal menu ha ripreso documento e Direct3D nell’app principale. Un secondo salvataggio dalla sessione ripresa è confermato su disco. Rimane il caricamento dopo spegnimento e riaccensione del Mac. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)
 
 **14 dicembre — nuovo rifiuto su texture con export rilasciato.** Con il budget aggiornato, la main ha superato la verifica preliminare delle risorse e si è fermata sulla texture BGRA 384×416 del compositore. Il renderer presumeva che un oggetto D3D11 ancora vivo avesse sempre un export VirtIO attivo. Il caso è riprodotto nella prova isolata, che ora salva e ripristina la texture e verifica un nuovo export con gli stessi pixel. Windows ha mantenuto i due processi di prova dopo il rifiuto. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)

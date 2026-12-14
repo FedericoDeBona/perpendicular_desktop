@@ -30,7 +30,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
 
     private var machineStateTask:Task<Void,Never>?
     private var machineStateRevision=UUID()
-    private var terminationPending=false
+    private var quitSheet:QuitSheet?
     private var statusItem:NSStatusItem?
     private var window:NSWindow!
     private var standby:NSHostingView<Launcher>!
@@ -67,7 +67,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     private var desktopFailedTarget:DesktopDisplayTarget?
     private var awaitingInitialGuest=false
     private var guestContactEstablished=false
-    private var savedSessionReadyToQuit=false
+    private var readyToQuit=false
 
     func applicationDidFinishLaunching(_ notification:Notification){
         let window=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:640),
@@ -146,46 +146,69 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showMainWindow();return false}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
-        if savedSessionReadyToQuit {return .terminateNow}
+        if readyToQuit {return .terminateNow}
         guard let machine else{return .terminateNow}
-        if terminationPending {return .terminateLater}
-        guard machineOperation == nil,!restarting else{return .terminateCancel}
-        terminationPending=true
+        guard machineOperation == nil,!restarting,window.attachedSheet == nil else{return .terminateCancel}
         machineStateRevision=UUID();machineOperation = .quitting
-        Task{@MainActor in
-            let shouldQuit=await confirmWindowsShutdownForQuit(machine)
-            terminationPending=false;machineOperation=nil
-            sender.reply(toApplicationShouldTerminate:shouldQuit)
+        // Defer termination only for the state query. Release AppKit's quit
+        // request before presenting the sheet or starting a checkpoint.
+        Task{@MainActor [self] in
+            let state=await machine.observedState()
+            acceptMachineState(state)
+            sender.reply(toApplicationShouldTerminate:state == .stopped)
+            switch state {
+            case .stopped:return
+            case .unreachable:
+                quitFailed(L("Impossibile uscire in sicurezza"),L("Lo spegnimento di Windows non è confermato. Controlla il desktop Windows."))
+            case .running(let pid):
+                let saveAvailable=machine.supportsCheckpoint && !machine.checkpoint.exists
+                showQuitSheet().choose(canSave:saveAvailable){[weak self] choice in
+                    guard let self,self.machineOperation == .quitting else{return}
+                    self.machineOperation=nil
+                    switch choice {
+                    case .save:self.saveSessionAndQuit()
+                    case .shutdown,.force:self.stopWindows(machine,pid:pid,force:choice == .force,quit:true)
+                    case .cancel:self.dismissQuitSheet()
+                    }
+                }
+            }
         }
         return .terminateLater
     }
 
-    private func confirmWindowsShutdownForQuit(_ machine:VirtualMachineController) async -> Bool {
-        let state=await machine.observedState()
-        if state == .stopped {return true}
-        if case .running=state {
-            let alert=NSAlert()
-            alert.messageText=L("Spegnere Windows e uscire?")
-            alert.informativeText=L("Il salvataggio della sessione su disco non è ancora disponibile. Annulla per tenere aperta la sessione.")
-            alert.addButton(withTitle:L("Annulla"))
-            alert.addButton(withTitle:L("Spegni ed esci"))
-            guard alert.runModal() == .alertSecondButtonReturn else{return false}
-            machineOperation = .shutdown
-            do {
-                try await machine.shutdown()
-                let deadline=ContinuousClock.now.advanced(by:.seconds(45))
-                while ContinuousClock.now<deadline {
-                    if await machine.observedState() == .stopped {return true}
-                    try await Task.sleep(for:.milliseconds(250))
-                }
-            }catch {launcherNotice=error.localizedDescription}
+    private func showQuitSheet()->QuitSheet {
+        if let quitSheet {return quitSheet}
+        settingsPopover.performClose(nil)
+        raiseWindow()
+        let sheet=QuitSheet(window:window)
+        quitSheet=sheet
+        return sheet
+    }
+
+    private func dismissQuitSheet(){
+        quitSheet?.dismiss()
+        quitSheet=nil
+    }
+
+    private func finishQuit(){
+        // AppKit can refuse termination while a document sheet is attached.
+        quitSheet?.dismiss { [self] in
+            quitSheet=nil
+            acceptMachineState(.stopped)
+            machineOperation=nil
+            readyToQuit=true
+            NSApp.terminate(self)
         }
-        acceptMachineState(await machine.observedState())
+    }
+
+    private func quitFailed(_ title:String,_ detail:String){
+        dismissQuitSheet()
+        machineOperation=nil
+        launcherNotice=title+" "+detail
         let alert=NSAlert()
-        alert.messageText=L("Impossibile uscire in sicurezza")
-        alert.informativeText=L("Lo spegnimento di Windows non è confermato. Controlla il desktop Windows.")
+        alert.messageText=title
+        alert.informativeText=detail
         _=alert.runModal()
-        return false
     }
 
     private func menuCommand(_ key:String,_ action:Selector?,shortcut:String="",target:AnyObject?=nil)->NSMenuItem {
@@ -523,25 +546,33 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         raiseWindow()
         alert.beginSheetModal(for:window){[weak self] response in
             guard response == .alertSecondButtonReturn else{return}
-            self?.confirmedForceStop(machine,pid:pid)
+            self?.stopWindows(machine,pid:pid,force:true,quit:false)
         }
     }
-    private func confirmedForceStop(_ machine:VirtualMachineController,pid:Int32){
+    private func stopWindows(_ machine:VirtualMachineController,pid:Int32,force:Bool,quit:Bool){
         guard self.machine === machine,machineState.pid == pid,machineOperation == nil,!restarting else{return}
-        machineStateRevision=UUID();machineOperation = .forcingStop;launcherNotice=nil
-        Task{@MainActor [weak self] in
-            guard let self else{return}
-            defer{self.machineOperation=nil}
+        let operation:MachineOperation=force ? .forcingStop:.shutdown
+        machineStateRevision=UUID();machineOperation=operation;launcherNotice=nil
+        if quit {showQuitSheet().progress(operation)}
+        Task{@MainActor in
             var commandError:Error?
-            do {try await machine.forceStop(expectedPID:pid)}catch {commandError=error}
+            do {
+                if force {try await machine.forceStop(expectedPID:pid)}
+                else {try await machine.shutdown(expectedPID:pid)}
+            }catch {commandError=error}
             var actual=await machine.observedState()
-            let deadline=Date().addingTimeInterval(10)
-            while commandError == nil,actual != .stopped,Date()<deadline {
+            let deadline=ContinuousClock.now.advanced(by:.seconds(force ? 10:45))
+            while commandError == nil,actual != .stopped,ContinuousClock.now<deadline {
                 try? await Task.sleep(for:.milliseconds(250));actual=await machine.observedState()
             }
-            self.acceptMachineState(actual)
-            if actual != .stopped {
-                self.launcherNotice=L("L’arresto di Windows non è confermato. %@",commandError?.localizedDescription ?? L("Il processo è ancora attivo."))
+            acceptMachineState(actual)
+            machineOperation=nil
+            if actual == .stopped {
+                if quit {finishQuit()}
+            }else if quit {
+                quitFailed(L("Impossibile uscire in sicurezza"),commandError?.localizedDescription ?? L("Lo spegnimento di Windows non è confermato. Controlla il desktop Windows."))
+            }else {
+                launcherNotice=L("L’arresto di Windows non è confermato. %@",commandError?.localizedDescription ?? L("Il processo è ancora attivo."))
             }
         }
     }
@@ -575,7 +606,8 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
 
     @objc private func saveSessionAndQuit(){
-        guard canSaveSession,let machine else{return}
+        guard canSaveSession,let machine,let pid=machineState.pid else{dismissQuitSheet();return}
+        showQuitSheet().progress(.savingSession)
         machineStateRevision=UUID();machineOperation = .savingSession;launcherNotice=nil
         desktopResizeTask?.cancel();desktopResizeTask=nil
         machine.finishDesktopResolution()
@@ -583,21 +615,13 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             guard let self else{return}
             await self.memoryController?.stopAndWait()
             do {
-                try await machine.saveSession()
-                self.acceptMachineState(.stopped)
-                self.machineOperation=nil
-                self.savedSessionReadyToQuit=true
-                NSApp.terminate(self)
+                try await machine.saveSession(expectedPID:pid)
+                self.finishQuit()
             }catch {
                 self.acceptMachineState(await machine.observedState())
                 self.memoryController?.guestReady=self.guestCapabilities["memoryStatus"] == true
                 self.memoryController?.start()
-                self.machineOperation=nil
-                self.launcherNotice=L("Impossibile salvare la sessione Windows. %@",error.localizedDescription)
-                let alert=NSAlert()
-                alert.messageText=L("Impossibile salvare la sessione Windows.")
-                alert.informativeText=error.localizedDescription
-                _=alert.runModal()
+                self.quitFailed(L("Impossibile salvare la sessione Windows."),error.localizedDescription)
             }
         }
     }

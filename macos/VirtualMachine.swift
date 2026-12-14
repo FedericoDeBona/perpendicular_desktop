@@ -178,18 +178,18 @@ final class VirtualMachineController {
         return try VirtualMachineController(directory:directory,runtime:runtime)
     }
 
-    func shutdown() async throws {
+    func shutdown(expectedPID:Int32?=nil) async throws {
         let state=await observedState()
         if state == .stopped{return}
-        guard let pid=state.pid else{throw CocoaError(.executableRuntimeMismatch)}
+        guard let pid=state.pid,expectedPID == nil || expectedPID == pid else{throw CocoaError(.executableRuntimeMismatch)}
         let socket=controlSocket,id=configuration.id
         try await Task.detached {
             _=try MachineControl.execute(socket:socket,operation:"system_powerdown",expectedUUID:id,expectedPID:pid)
         }.value
     }
 
-    func saveSession() async throws {
-        guard supportsCheckpoint,case .running(let pid)=await observedState() else {
+    func saveSession(expectedPID pid:Int32) async throws {
+        guard supportsCheckpoint,await observedState() == .running(pid) else {
             throw MachineSettings.failure(L("Il runtime Windows in esecuzione non supporta il salvataggio della sessione."))
         }
         let resources=runtime.deletingLastPathComponent().deletingLastPathComponent()

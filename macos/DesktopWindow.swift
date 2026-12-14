@@ -319,6 +319,10 @@ private final class DesktopSurface:NSView {
 
 @MainActor
 final class DesktopWindow:NSObject,NSWindowDelegate {
+    static func setQuitBlur(_ enabled:Bool,in window:NSWindow){
+        (window.contentView as? DesktopSurface)?.renderer.setBlurred(enabled)
+    }
+
     private struct CursorProbe {
         let id=UUID()
         let started=ProcessInfo.processInfo.systemUptime
