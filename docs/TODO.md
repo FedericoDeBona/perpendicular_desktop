@@ -1105,6 +1105,8 @@ Il pacchetto LinkManager11.9 esaminato contiene driver Intel, non caricabili inv
 
 ## TODO-025 — Ibernazione e ripresa della VM
 
+**14 dicembre — correzione del renderer verificata nella prova mirata.** Dopo l’installazione del budget aggiornato, la main è arrivata alla cattura D3D11 e ha riprodotto il rifiuto della texture condivisa 384×416. Il renderer v21 conserva la texture dopo il rilascio del suo export e la prova sintetica verifica i pixel a una nuova esportazione. Prossimo passo, installare il bundle firmato e ripetere il ciclo dal menu nella main. Resta il criterio dello spegnimento fisico del Mac. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)
+
 **14 dicembre — verifica della main da ripetere con il nuovo budget Neptune.** Causa dell’ultimo rifiuto individuata nel limite aggregato delle risorse grafiche. Correzione del runtime e prova sintetica completate. Passi restanti: installare il QEMU qualificato nella canonica, verificare un salvataggio e una ripresa con documento e Direct3D, quindi preparare un nuovo checkpoint per la prova di spegnimento fisico del Mac. [Evidenze](VERIFICATION.md#14-dicembre--limiti-neptune-dopo-la-riapertura)
 
 **14 dicembre — provino per spegnimento pronto.** Salvataggio da menu completato a 4 GiB/s in 2,18 s con testo non salvato e Direct3D ancora aperti. Tutti i processi sorgente sono usciti. Il Mac va spento e riacceso prima di lanciare nuovamente Perpendicular. Verifica post-accensione da eseguire con gli identificativi e il testo di prova registrati in `QA/suspend-perf-20261214`. [Evidenze](VERIFICATION.md#14-dicembre--limite-di-banda-e-formati-di-sospensione)

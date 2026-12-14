@@ -1,0 +1,118 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -464,9 +464,10 @@
+    struct npt_identity *id = npt_identity_find_locked(ctx, npt_object_identity_of(texture));
+    /* Darwin fstat reports the same device and inode for distinct POSIX shm.
+     * Follow the texture's registration and blob claim instead. */
+-   if (!id || id->checkpoint_import || !id->checkpoint_texture_cookie ||
+-       !npt_shared_checkpoint_describe(texture, desc))
+-      return false;
++   if (!id || id->checkpoint_import)
++      return false;
++   if (!id->checkpoint_texture_cookie)
++      return true;
+ 
+    unsigned found = 0;
+    mtx_lock(&ctx->resource_mutex);
+@@ -489,7 +490,15 @@
+       }
+    }
+    mtx_unlock(&ctx->pending_blob_mutex);
+-   return found == 1;
++   /* D3D keeps the texture alive after the guest releases its VirtIO export.
++    * The descriptor and pixel payload suffice until the guest exports it again. */
++   if (!found)
++      return true;
++   if (found != 1) {
++      npt_log("D3D11 checkpoint refused shared texture with %u live exports", found);
++      return false;
++   }
++   return npt_shared_checkpoint_describe(texture, desc);
+ }
+ 
+ static uint32_t
+@@ -939,8 +948,14 @@
+       record->data.texture.usage = desc.Usage;
+       record->data.texture.cpu_access = desc.CPUAccessFlags;
+       *byte_count += npt_texture_checkpoint_bytes(&desc, true);
+-      return !npt_shared_checkpoint_misc_valid(record->data.texture.misc) ||
+-             npt_d3d11_capture_shared(ctx, object, &record->data.texture.share);
++      if (!npt_shared_checkpoint_misc_valid(record->data.texture.misc))
++         return true;
++      if (!npt_d3d11_capture_shared(ctx, object, &record->data.texture.share))
++         return false;
++      if (id && id->checkpoint_texture_cookie && !record->data.texture.share.blob_id)
++         npt_log("D3D11 checkpoint captured shared texture %" PRIu64 " after export release",
++                 record->id);
++      return true;
+    }
+ 
+    const size_t fixed_size = npt_d3d11_fixed_desc_size(record->type);
+@@ -1458,7 +1473,8 @@
+ }
+ 
+ static bool
+-npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t count)
++npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t count,
++                           uint32_t version)
+ {
+    struct hash_table *ids = _mesa_hash_table_create(NULL, hash_uint64, equal_uint64);
+    if (!ids)
+@@ -1522,16 +1538,20 @@
+          if (!pixel_bytes)
+             goto done;
+          if (npt_shared_checkpoint_misc_valid(r->data.texture.misc)) {
++            const bool linked = share->blob_id || r->data.texture.imported;
+             if (r->data.texture.mip_levels != 1 || r->data.texture.format == DXGI_FORMAT_R16_UINT ||
+-                (!!share->blob_id == !!r->data.texture.imported) ||
++                (share->blob_id && r->data.texture.imported) ||
++                (!linked && version == 20) ||
+                 r->data.texture.usage != D3D11_USAGE_DEFAULT || r->data.texture.cpu_access ||
+                 !r->data.texture.width || !r->data.texture.height ||
+                 r->data.texture.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+                 r->data.texture.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+-                (r->data.texture.bind & ~(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)) ||
+-                share->stride < (uint64_t)r->data.texture.width * pixel_bytes ||
+-                share->bytes / r->data.texture.height != share->stride ||
+-                share->bytes % r->data.texture.height)
++                (r->data.texture.bind & ~(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)))
++               goto done;
++            if (linked ? (share->stride < (uint64_t)r->data.texture.width * pixel_bytes ||
++                          share->bytes / r->data.texture.height != share->stride ||
++                          share->bytes % r->data.texture.height)
++                       : (share->stride || share->bytes))
+                goto done;
+          } else if ((r->data.texture.misc && r->data.texture.misc != D3D11_RESOURCE_MISC_GENERATE_MIPS) ||
+                     r->data.texture.imported || share->blob_id || share->stride || share->bytes) {
+@@ -1952,7 +1972,8 @@
+ 
+    struct npt_d3d11_image image;
+    memcpy(&image, blob->u.data, sizeof(image));
+-   if (image.magic != NPT_D3D11_CHECKPOINT_MAGIC || image.version != request->version ||
++   if (image.magic != NPT_D3D11_CHECKPOINT_MAGIC ||
++       (image.version != request->version && image.version != 20) ||
+        image.byte_count != capacity || image.count > NPT_D3D11_MAX_OBJECTS ||
+        image.attachments > NPT_D3D11_MAX_ATTACHMENTS ||
+        image.raw_exports > NPT_D3D11_MAX_ATTACHMENTS || image.reserved ||
+@@ -1975,7 +1996,7 @@
+       goto fail;
+    memcpy(plan->bytes, blob->u.data, capacity);
+    plan->records = (void *)(plan->bytes + sizeof(image));
+-   if (!npt_d3d11_validate_records(plan->records, image.count))
++   if (!npt_d3d11_validate_records(plan->records, image.count, image.version))
+       goto fail;
+    plan->objects = calloc(image.count ? image.count : 1, sizeof(*plan->objects));
+    if (!plan->objects)
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -368,7 +368,7 @@
+ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 20u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 21u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
+  * and stops guest submissions. Capture accepts a parked context; restore

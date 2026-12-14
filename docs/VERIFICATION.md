@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Texture con export rilasciato
+
+- **Main con il nuovo budget, tentativo fallito.** Bundle canonico installato e QEMU effettivo confrontato byte per byte. Il menu ha raggiunto la cattura del compositore. Rifiutato l’oggetto 5446, texture BGRA 384×416 con flag SHARED, già esportato come blob 5446. QMP ha confermato il rifiuto e poi la VM in esecuzione. Dopo aver chiuso l’avviso, confermati gli stessi due processi di prova, con gli stessi istanti di creazione e senza stato parziale pronto per il caricamento.
+- **Prova mirata, PASS circoscritto.** Il carico ARM crea una texture D3D11 condivisa, disegna il giallo, esporta il blob e lo rilascia mantenendo la texture. Il renderer precedente rifiuta l’oggetto con lo stesso errore put failed. Il grafo v21 salva descrittore e pixel, riprende nel nuovo QEMU, disegna un nuovo frame sullo scanout ordinario e riesporta la texture originale con 256 pixel gialli su 256. Verificato anche il caricamento di un grafo v20 nella nuova coppia QEMU/renderer in un ciclo separato. Artefatti privati in QA/suspend-perf-20261214.
+- **Build.** QEMU e renderer ricostruiti con sorgenti, patch e pin verificati. Superati i controlli grafici, CPU e memoria. Bundle candidato firmato e verificato in attesa di installazione sulla main.
+
 ## 14 dicembre — Limiti Neptune dopo la riapertura
 
 - **Main.** L’identificativo dell’avvio del Mac coincide ancora con quello precedente al checkpoint. La riapertura ha consumato lo stato preparato per lo spegnimento e ha recuperato gli stessi PID e istanti di creazione di Blocco note e Direct3D. Nei successivi salvataggi il log ha registrato due rifiuti del contesto DWM e, nell’ultima prova, il limite aggregato Neptune: 535.416.832 byte già contati e altri 20.959.232 byte da aggiungere a una soglia di 536.870.912 byte. La VM è rimasta in esecuzione con video nativo; nessuno stato incompleto è rimasto pronto per la ripresa. Per i primi due rifiuti il solo messaggio di oggetto rifiutato non prova la copertura esatta del limite per contesto.

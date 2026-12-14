@@ -26,7 +26,7 @@
   },
   "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422",
   "texture_state_version": 1,
-  "d3d11_state_version": 20,
+  "d3d11_state_version": 21,
   "patches": [
     "restore-drained-ring.patch",
     "restore-d3d11-texture.patch",
@@ -52,7 +52,8 @@
     "checkpoint-d3d11-raw-exports.patch",
     "checkpoint-d3d11-mipmaps.patch",
     "checkpoint-d3d11-r16-uint.patch",
-    "checkpoint-d3d11-generate-mips.patch"
+    "checkpoint-d3d11-generate-mips.patch",
+    "checkpoint-d3d11-unlinked-shared.patch"
   ],
   "shader_fixture": {
     "checkpoint-vs.dxbc": "05d0bcb70b1fabc9b0dc0cba24b3339cad62919e3ee223ca028bf5e657f46c9c",

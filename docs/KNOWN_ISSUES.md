@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — nuovo rifiuto su texture con export rilasciato.** Con il budget aggiornato, la main ha superato la verifica preliminare delle risorse e si è fermata sulla texture BGRA 384×416 del compositore. Il renderer presumeva che un oggetto D3D11 ancora vivo avesse sempre un export VirtIO attivo. Il caso è riprodotto nella prova isolata, che ora salva e ripristina la texture e verifica un nuovo export con gli stessi pixel. Windows ha mantenuto i due processi di prova dopo il rifiuto. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)
+
 **14 dicembre — nuovo rifiuto dopo ripresa sullo stesso avvio del Mac.** Il checkpoint preparato è stato caricato conservando i due PID di prova. Il salvataggio successivo ha superato il limite precedente di 512 MiB di risorse Neptune; Windows è rimasto attivo con grafica nativa. Aumentati i limiti nel QEMU candidato; salvataggio e ripresa oltre la soglia verificati su ARM sintetico. [Evidenze](VERIFICATION.md#14-dicembre--limiti-neptune-dopo-la-riapertura)
 
 **14 dicembre — verifica del limite a 4 GiB/s nella main.** La scrittura confermata è scesa da 3,95 a 2,36 s sulla stessa sessione. Dopo entrambi i salvataggi Blocco note ha conservato il testo e accettato un’aggiunta, e la stessa app Direct3D ha prodotto un nuovo frame. Rimane da verificare la ripresa dopo spegnimento e riaccensione del Mac. [Evidenze](VERIFICATION.md#14-dicembre--limite-di-banda-e-formati-di-sospensione)
