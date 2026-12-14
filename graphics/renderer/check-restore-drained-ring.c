@@ -20,6 +20,7 @@ enum {
    buffer_id = 57, constant_slot = 3,
    sample_texture_id = 61, shader_view_id = 63, shader_view_slot = 6, input_layout_id = 65,
    sample_buffer_id = 67, buffer_view_id = 69, buffer_view_slot = 7,
+   fence_id = 71, fence_offset = 3000, fence_initial = 13, fence_resumed = 29,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -703,7 +704,7 @@ request_interface(uint8_t *bytes, uint64_t primary, uint64_t id, const GUID *iid
 }
 
 static void
-expect_device3_context(uint8_t *bytes)
+expect_device5_context(uint8_t *bytes)
 {
    struct {
       struct npt_command_header header;
@@ -717,8 +718,100 @@ expect_device3_context(uint8_t *bytes)
       .requested_id = immediate_id + 100,
    };
    expect_interface_reply(bytes, &get, sizeof(get), 0, immediate_id, immediate_id,
-                          NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3);
+                          NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT4);
    release_object(immediate_id);
+}
+
+static void
+create_probe_fence(uint8_t *bytes)
+{
+   uint64_t words[10] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append64(&cursor, fence_initial);
+   append32(&cursor, D3D11_FENCE_FLAG_NONE);
+   append64(&cursor, 1);
+   memcpy(cursor, &NPT_IID_ID3D11Fence, sizeof(GUID));
+   cursor += sizeof(GUID);
+   append64(&cursor, fence_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device5,
+                              NPT_METHOD_ID3D11Device5_CreateFence),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+   request_interface(bytes, fence_id, fence_id, &NPT_IID_ID3D11Fence, NPT_OBJECT_TYPE_ID3D11FENCE);
+   struct npt_d3d11_fence_feedback_slot *slot = (void *)(bytes + fence_offset);
+   atomic_store(&slot->completed_value, fence_initial);
+   struct npt_cmd_register_fence_feedback registration = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_FEEDBACK,
+                                            NPT_TRANSPORT_FEEDBACK_REGISTER_FENCE),
+         .object_id = fence_id, .cmd_size = sizeof(registration),
+      },
+      .fb_res_id = resource_id, .fb_offset = fence_offset, .fence_api = NPT_FENCE_FEEDBACK_API_D3D11,
+   };
+   submit(&registration, sizeof(registration));
+}
+
+static void
+expect_restored_fence(uint8_t *bytes)
+{
+   const uint32_t offset = control_offset + reply_size;
+   struct npt_cmd_set_reply_stream stream = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                            NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+         .cmd_size = sizeof(stream),
+      },
+      .res_id = resource_id, .offset = offset, .size = reply_size,
+   };
+   struct npt_command_header get = {
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Fence,
+                              NPT_METHOD_ID3D11Fence_GetCompletedValue),
+      .cmd_flags = NPT_CMD_FLAG_REPLY, .object_id = fence_id, .cmd_size = sizeof(get),
+   };
+   memset(bytes + offset, 0, reply_size);
+   submit(&stream, sizeof(stream));
+   submit(&get, sizeof(get));
+   for (unsigned i = 0; i < 500; ++i) {
+      uint64_t value;
+      memcpy(&value, bytes + offset + sizeof(struct npt_reply_header), sizeof(value));
+      if (value == fence_initial)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Fence did not retain the completed timeline value\n");
+   exit(36);
+}
+
+static void
+advance_restored_fence(uint8_t *bytes)
+{
+   struct {
+      struct npt_command_header header;
+      uint64_t id, value;
+   } signal = {
+      .header = {
+         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceContext4,
+                                 NPT_METHOD_ID3D11DeviceContext4_Signal),
+         .object_id = immediate_id, .cmd_size = sizeof(signal),
+      },
+      .id = fence_id, .value = fence_resumed,
+   };
+   struct npt_command_header flush = {
+      .cmd_type = CONTEXT_CMD(Flush), .object_id = immediate_id, .cmd_size = sizeof(flush),
+   };
+   submit(&signal, sizeof(signal));
+   submit(&flush, sizeof(flush));
+   struct npt_d3d11_fence_feedback_slot *slot = (void *)(bytes + fence_offset);
+   for (unsigned i = 0; i < 500; ++i) {
+      if (atomic_load(&slot->completed_value) == fence_resumed)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Restored fence did not publish new completion to its original feedback slot\n");
+   exit(37);
 }
 
 static void
@@ -1031,10 +1124,11 @@ int main(int argc, char **argv)
       if (graph) {
          create_bound_target();
          if (draw) {
-            request_interface(bytes, device_id, device_id, &NPT_IID_ID3D11Device3,
-                              NPT_OBJECT_TYPE_ID3D11DEVICE3);
-            request_interface(bytes, immediate_id, immediate_id, &NPT_IID_ID3D11DeviceContext3,
-                              NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3);
+            request_interface(bytes, device_id, device_id, &NPT_IID_ID3D11Device5,
+                              NPT_OBJECT_TYPE_ID3D11DEVICE5);
+            request_interface(bytes, immediate_id, immediate_id, &NPT_IID_ID3D11DeviceContext4,
+                              NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT4);
+            create_probe_fence(bytes);
             request_interface(bytes, view_id, view_id, &NPT_IID_ID3D11RenderTargetView1,
                               NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1);
             request_interface(bytes, device_id, video_device_id, &NPT_IID_ID3D11VideoDevice,
@@ -1151,7 +1245,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 16 : 4) ||
+         if (state.graph.object_count != (draw ? 17 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes)) {
             fprintf(stderr, "Captured %u graph objects in %llu bytes\n",
                     state.graph.object_count, (unsigned long long)state.graph.state_size);
@@ -1204,7 +1298,8 @@ int main(int argc, char **argv)
          release_object(view_id);
          expect_bound_target(bytes);
          if (draw) {
-            expect_device3_context(bytes);
+            expect_device5_context(bytes);
+            expect_restored_fence(bytes);
             expect_constant_buffer(bytes);
             expect_shader_view(bytes, shader_view_id, shader_view_slot);
             expect_shader_view(bytes, buffer_view_id, buffer_view_slot);
@@ -1250,6 +1345,8 @@ int main(int argc, char **argv)
       expect_description(bytes, control_offset + desc_reply_size);
       if (virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture) == 0)
          return 9;
+      if (draw)
+         advance_restored_fence(bytes);
 
       wait.seqno = checkpoint_seqno;
       end = enqueue(bytes, initial_head, &wait, sizeof(wait));
@@ -1284,12 +1381,13 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 16 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 17 || state.graph.state_size != original_size)
                return 32;
             expect_buffer_bytes(graph_memory, state.graph.state_size);
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
             puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
-            puts("draw-restore: Device3 returned the original immediate Context3 identity");
+            puts("draw-restore: Device5 returned the original immediate Context4 identity");
+            puts("draw-restore: the original fence returned its saved value and published a new completion");
             puts("draw-restore: constant buffer binding and bytes survived in the resumed worker");
             puts("draw-restore: original texture and buffer shader views survived in their pixel stage slots");
             puts("draw-restore: original input layout identity survived in its assembler binding");

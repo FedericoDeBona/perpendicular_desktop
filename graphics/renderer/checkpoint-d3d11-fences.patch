@@ -1,0 +1,237 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index ab5e93c..b310768 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -31,4 +31,8 @@ struct npt_d3d11_record {
+       uint32_t creation_bytes;
+       D3D11_BUFFER_DESC buffer;
++      struct {
++         uint64_t value;
++         uint32_t flags, feedback_resource, feedback_offset;
++      } fence;
+       struct {
+          uint32_t width, height, format, bind, misc, imported;
+@@ -41,11 +45,11 @@ struct npt_d3d11_record {
+ 
+ static const npt_object_type npt_d3d11_types[] = {
+-   NPT_OBJECT_TYPE_ID3D11DEVICE, NPT_OBJECT_TYPE_ID3D11DEVICE3,
+-   NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3,
++   NPT_OBJECT_TYPE_ID3D11DEVICE, NPT_OBJECT_TYPE_ID3D11DEVICE3, NPT_OBJECT_TYPE_ID3D11DEVICE5,
++   NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT4,
+    NPT_OBJECT_TYPE_ID3D11TEXTURE2D, NPT_OBJECT_TYPE_ID3D11BUFFER,
+    NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1,
+    NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+-   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT,
++   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT, NPT_OBJECT_TYPE_ID3D11FENCE,
+    NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE,
+    NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE, NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1,
+@@ -58,6 +62,8 @@ npt_d3d11_base_type(uint32_t type)
+ {
+    switch (type) {
+-   case NPT_OBJECT_TYPE_ID3D11DEVICE3: return NPT_OBJECT_TYPE_ID3D11DEVICE;
+-   case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3: return NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT;
++   case NPT_OBJECT_TYPE_ID3D11DEVICE3:
++   case NPT_OBJECT_TYPE_ID3D11DEVICE5: return NPT_OBJECT_TYPE_ID3D11DEVICE;
++   case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3:
++   case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT4: return NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT;
+    case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1: return NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW;
+    case NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1: return NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW;
+@@ -688,4 +694,19 @@ npt_d3d11_view_has_parent(const struct npt_d3d11_record *view,
+ }
+ 
++static bool
++npt_d3d11_capture_fence_feedback(struct npt_context *ctx, struct npt_d3d11_record *record)
++{
++   npt_feedback_state_lock(ctx);
++   const struct npt_feedback_entry *entry = npt_feedback_lookup_locked(ctx, record->id);
++   const bool ok = !entry || (entry->type == NPT_FEEDBACK_TYPE_FENCE &&
++                              entry->persistent && !entry->pending && !entry->rewound);
++   if (entry && ok) {
++      record->data.fence.feedback_resource = entry->fb_res_id;
++      record->data.fence.feedback_offset = entry->fb_offset;
++   }
++   npt_feedback_state_unlock(ctx);
++   return ok;
++}
++
+ static bool
+ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+@@ -696,4 +717,7 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    struct npt_d3d11_record *record = &records[index - 1];
+    void *object = objects[index - 1];
++   if (record->type == NPT_OBJECT_TYPE_ID3D11FENCE &&
++       !npt_d3d11_capture_fence_feedback(ctx, record))
++      return false;
+    if (record->primary != index)
+       return true;
+@@ -793,4 +817,16 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
++   if (record->type == NPT_OBJECT_TYPE_ID3D11FENCE) {
++      const struct npt_identity *identity =
++         npt_identity_find_locked(ctx, npt_object_identity_of(object));
++      if (!identity || identity->creation_size != sizeof(record->data.fence.flags))
++         return false;
++      memcpy(&record->data.fence.flags, identity->creation_data, sizeof(record->data.fence.flags));
++      if (record->data.fence.flags & ~D3D11_FENCE_FLAG_NON_MONITORED)
++         return false;
++      record->data.fence.value = NPT_D3D11_METHOD(object, ID3D11Fence_GetCompletedValue)(object);
++      return true;
++   }
++
+    if (record->type == NPT_OBJECT_TYPE_ID3D11BUFFER)
+       return npt_d3d11_capture_buffer(object, objects[record->parent - 1],
+@@ -819,4 +855,14 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+                   struct virgl_renderer_neptune_d3d11_checkpoint *request)
+ {
++   mtx_lock(&ctx->event_mutex);
++   const unsigned proxies = _mesa_hash_table_num_entries(ctx->event_proxies);
++   const bool waiting = !list_is_empty(&ctx->event_pending_arms) ||
++                        !list_is_empty(&ctx->event_pending_fences);
++   mtx_unlock(&ctx->event_mutex);
++   if (proxies || waiting) {
++      npt_log("D3D11 checkpoint refused event state proxies %u waiting %u", proxies, waiting);
++      return false;
++   }
++
+    const uint32_t count = ctx->object_table->entries;
+    uint64_t bytes = sizeof(struct npt_d3d11_image) + (uint64_t)count *
+@@ -1090,6 +1136,6 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+             record->data.device.flags, &level, 1, D3D11_SDK_VERSION, &device, NULL, NULL)))
+          return NULL;
+-      return record->type == NPT_OBJECT_TYPE_ID3D11DEVICE3 ?
+-         npt_d3d11_restore_interface(device, &NPT_IID_ID3D11Device3) : device;
++      return record->type == NPT_OBJECT_TYPE_ID3D11DEVICE ? device :
++         npt_d3d11_restore_interface(device, npt_iid_from_object_type(record->type));
+    }
+    case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT: {
+@@ -1100,6 +1146,6 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       NPT_D3D11_METHOD(parent, ID3D11Device_GetImmediateContext)(parent, &immediate);
+       *offset += size;
+-      return record->type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3 ?
+-         npt_d3d11_restore_interface(immediate, &NPT_IID_ID3D11DeviceContext3) : immediate;
++      return record->type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT ? immediate :
++         npt_d3d11_restore_interface(immediate, npt_iid_from_object_type(record->type));
+    }
+    case NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT: {
+@@ -1138,4 +1184,16 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       return state;
+    }
++   case NPT_OBJECT_TYPE_ID3D11FENCE: {
++      if (!parent || record->data.fence.flags & ~D3D11_FENCE_FLAG_NON_MONITORED)
++         return NULL;
++      void *device5 = NULL;
++      if (NPT_FAILED(npt_com_query_interface(parent, &NPT_IID_ID3D11Device5, &device5)) || !device5)
++         return NULL;
++      void *fence = NULL;
++      const HRESULT hr = NPT_D3D11_METHOD(device5, ID3D11Device5_CreateFence)(
++         device5, record->data.fence.value, record->data.fence.flags, &NPT_IID_ID3D11Fence, &fence);
++      npt_com_release(device5);
++      return NPT_FAILED(hr) ? NULL : fence;
++   }
+    case NPT_OBJECT_TYPE_ID3D11BUFFER: {
+       const D3D11_BUFFER_DESC *desc = &record->data.buffer;
+@@ -1252,4 +1310,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE:
+       case NPT_OBJECT_TYPE_ID3D11BUFFER:
++      case NPT_OBJECT_TYPE_ID3D11FENCE:
+       case NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT:
+       case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE:
+@@ -1773,4 +1832,31 @@ npt_d3d11_attachments_present(struct npt_context *ctx, const struct npt_d3d11_re
+ }
+ 
++static bool
++npt_d3d11_restore_fence_feedback(struct npt_context *ctx, const struct npt_d3d11_record *record)
++{
++   const uint32_t id = record->data.fence.feedback_resource;
++   const uint32_t offset = record->data.fence.feedback_offset;
++   const uint32_t size = sizeof(struct npt_d3d11_fence_feedback_slot);
++   if (!id)
++      return !offset;
++
++   struct npt_resource *resource = npt_context_pin_shm_resource(ctx, id);
++   if (!resource)
++      return false;
++   const bool valid = offset % _Alignof(struct npt_d3d11_fence_feedback_slot) == 0 &&
++                      offset <= resource->size && size <= resource->size - offset;
++   npt_context_unpin_resource(ctx, resource);
++   if (!valid)
++      return false;
++
++   struct npt_feedback_entry *entry = npt_feedback_register_locked(
++      ctx, record->id, NPT_FEEDBACK_TYPE_FENCE, id, offset, size);
++   if (!entry)
++      return false;
++   entry->persistent = true;
++   npt_feedback_state_unlock(ctx);
++   return true;
++}
++
+ static bool
+ npt_d3d11_finish(struct npt_context *ctx, struct npt_d3d11_restore_plan *plan)
+@@ -1815,4 +1901,15 @@ npt_d3d11_finish(struct npt_context *ctx, struct npt_d3d11_restore_plan *plan)
+          goto fail;
+    }
++   for (uint32_t i = 0; i < count; i++) {
++      const struct npt_d3d11_record *r = &plan->records[i];
++      if (r->type != NPT_OBJECT_TYPE_ID3D11FENCE)
++         continue;
++      if (!npt_d3d11_restore_fence_feedback(ctx, r))
++         goto fail;
++      if (r->primary == i + 1 &&
++          !npt_identity_save_creation_locked(ctx, npt_object_identity_of(plan->objects[i]),
++                                             &r->data.fence.flags, sizeof(r->data.fence.flags)))
++         goto fail;
++   }
+    for (uint32_t i = 0; i < count; i++) {
+       const struct npt_d3d11_record *r = &plan->records[i];
+@@ -1845,5 +1942,8 @@ npt_d3d11_finish(struct npt_context *ctx, struct npt_d3d11_restore_plan *plan)
+ fail:
+    while (inserted) {
+-      struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &plan->records[--inserted].id);
++      const struct npt_d3d11_record *r = &plan->records[--inserted];
++      if (r->type == NPT_OBJECT_TYPE_ID3D11FENCE)
++         npt_feedback_unregister(ctx, r->id);
++      struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &r->id);
+       npt_context_unregister_locked(ctx, entry);
+    }
+diff --git a/src/neptune/npt_overrides_shared_handle.c b/src/neptune/npt_overrides_shared_handle.c
+index 5e30ab2..297268e 100644
+--- a/src/neptune/npt_overrides_shared_handle.c
++++ b/src/neptune/npt_overrides_shared_handle.c
+@@ -190,5 +190,23 @@ struct npt_dispatch_id3d11device1_overrides npt_id3d11device1_overrides = {
+ };
+ 
++static HRESULT
++record_ID3D11Device5_CreateFence(struct npt_dispatch_context *dispatch,
++                                struct npt_command_ID3D11Device5_CreateFence *args,
++                                PFN_ID3D11Device5_CreateFence original)
++{
++   const HRESULT hr = original(args->_self, args->InitialValue, args->Flags,
++                               args->ReturnedInterface, args->ppFence);
++   if (NPT_SUCCEEDED(hr) && args->ppFence &&
++       !(args->Flags & ~D3D11_FENCE_FLAG_NON_MONITORED)) {
++      const uint32_t flags = args->Flags;
++      npt_context_record_d3d11_creation(npt_context_from_dispatch(dispatch),
++         args->_guest_id_ppFence, *args->ppFence, NPT_OBJECT_TYPE_ID3D11FENCE,
++         &flags, sizeof(flags));
++   }
++   return hr;
++}
++
+ struct npt_dispatch_id3d11device5_overrides npt_id3d11device5_overrides = {
++   .CreateFence = record_ID3D11Device5_CreateFence,
+    .OpenSharedFence = reject_ID3D11Device5_OpenSharedFence,
+ };
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 699556b..be0d9f2 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 11u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 12u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob

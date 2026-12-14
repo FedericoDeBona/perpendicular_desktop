@@ -120,7 +120,8 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
                'checkpoint-d3d11-samplers.patch', 'checkpoint-d3d11-fixed-state.patch',
                'checkpoint-d3d11-interfaces.patch', 'checkpoint-d3d11-buffers.patch',
                'checkpoint-d3d11-shader-views.patch', 'checkpoint-d3d11-input-layout.patch',
-               'checkpoint-d3d11-view-diagnostics.patch', 'checkpoint-d3d11-buffer-views.patch')
+               'checkpoint-d3d11-view-diagnostics.patch', 'checkpoint-d3d11-buffer-views.patch',
+               'checkpoint-d3d11-fences.patch')
     expected_patches = {name: digest(REPO / 'graphics/renderer' / name) for name in patches}
     if (receipt['d3d11_state_version'] != pins['rendererGraphVersion'] or
             receipt['verified_draw_fixture'] != renderer_pins['shader_fixture'] or
@@ -161,7 +162,9 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
     granule_patch = REPO / 'memory/qemu/neptune-hvf-ipa-granule.patch'
     detached_patch = REPO / 'memory/qemu/neptune-detached-exports.patch'
     copy_patch = REPO / 'memory/qemu/neptune-virgl-copy-context.patch'
-    for delta in (patch, scanout_patch, aliases_patch, granule_patch, detached_patch, copy_patch):
+    trace_patch = REPO / 'memory/qemu/neptune-checkpoint-trace.patch'
+    for delta in (patch, scanout_patch, aliases_patch, granule_patch, detached_patch, copy_patch,
+                  trace_patch):
         run(['patch', '--batch', '--forward', '-p1', '-i', delta], cwd=staged)
     options = ['-I' + str(d) for d in (header_dir, generated, args.epoxy_include.resolve(strict=True),
                                        args.egl_include.resolve(strict=True))]
@@ -172,6 +175,7 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
             'aliasesPatchSHA': digest(aliases_patch), 'granulePatchSHA': digest(granule_patch),
             'detachedExportsPatchSHA': digest(detached_patch),
             'virglCopyContextPatchSHA': digest(copy_patch),
+            'checkpointTracePatchSHA': digest(trace_patch),
             'rendererLibrary': receipt['library'],
             'rendererServer': receipt['server']}
 

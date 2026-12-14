@@ -1,5 +1,12 @@
 # Diario delle verifiche
 
+## 14 dicembre — Fence Direct3D e prima cattura nell’app principale
+
+- **Componenti.** Il [grafo v12](../graphics/renderer/checkpoint-d3d11-fences.patch) salva il valore completato delle fence D3D11 locali e i riferimenti allo slot di feedback. Ricrea Device5 e Context4 con gli ID originali. Rifiuta fence condivise e contesti con eventi non rappresentati. Il primo test di feedback falliva prima del ripristino della coda di polling. Spostato il nuovo segnale dopo la ripresa della coda.
+- **Prova mirata, PASS circoscritto.** Il nuovo worker legge il valore 13 dalla fence ripresa, segnala il 29 e lo pubblica nello stesso slot. Lo stesso ID del contesto immediato sopravvive e una nuova draw modifica i pixel attesi. Il nuovo grafo può essere catturato di nuovo.
+- **App principale, ripresa NON SUPERATA.** Avviato il bundle canonico .114 con il runtime candidato (QEMU `301da3f7…`) tramite il meccanismo esistente di override, sulla VM principale e con il disco effettivo. Controlli del bundle base CPU, RAM, OpenGL, x86 e video superati. Il guest riporta Secure Boot attivo, adattatore VirtIO 3D hardware e feature level D3D11. La cattura rifiuta il contesto VirGL2 14 in 21,442 s. QEMU torna in esecuzione. Il documento non salvato è ancora leggibile e l’app D3D11 nello stesso processo presenta il fotogramma verde dopo quello blu. Nessuna riapertura da stato. L’esecuzione di Windows successiva alla prova è stata chiusa ordinariamente per preparare la strumentazione del contesto.
+- **Requisiti e ambito.** Le verifiche Windows successive usano la main su richiesta dell’utente. Il comando nella barra dei menu e l’installazione ordinaria del runtime restano da completare. Ricevute e log essenziali in `QA/vmstate-windows-detached-20261214-4IU8ZW/main-fence-v12`.
+
 ## 14 dicembre — Ripresa delle viste su buffer Direct3D
 
 - **Componenti.** Il renderer diagnostico identifica il backing della vista 99 come buffer. La [patch](../graphics/renderer/checkpoint-d3d11-buffer-views.patch) porta il grafo D3D11 alla versione 11 e ordina il buffer prima della vista. QEMU `685ac576…`, renderer `974c27ce…`, server `e7aa5f3f…`. Nel primo relink sono emersi un riferimento a una macro assente e la rimozione involontaria del validatore degli input layout. Entrambi corretti prima della prova.

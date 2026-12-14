@@ -1,0 +1,129 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index 76c5adb..3e77d57 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -26,4 +26,11 @@ static GHashTable *perp_virgl_contexts;
+ static struct virtio_gpu_set_scanout_blob perp_virgl_scanout;
+ 
++static bool perp_virgl_checkpoint_trace(void)
++{
++    const char *trace = getenv("PERP_NEPTUNE_CHECKPOINT_TRACE");
++    return trace && !strcmp(trace, "1");
++}
++
++
+ static bool perp_virgl_export_flags_valid(uint32_t flags)
+ {
+@@ -87,14 +94,22 @@ static void perp_virgl_track_copy_work(uint32_t id, const uint32_t *words,
+         return;
+     }
+-    if (ret || bytes % (copy_words * sizeof(*words))) {
+-        context->copy_has_state = true;
+-        return;
+-    }
+-    for (size_t i = 0; i < bytes / sizeof(*words); i += copy_words) {
+-        if (words[i] != header) {
++    if (!ret && !(bytes % (copy_words * sizeof(*words)))) {
++        for (size_t i = 0; i < bytes / sizeof(*words); i += copy_words) {
++            if (words[i] == header) {
++                continue;
++            }
++            if (perp_virgl_checkpoint_trace()) {
++                error_report("Neptune copy context %" PRIu32 " submitted header %#" PRIx32
++                             " at word %zu", id, words[i], i);
++            }
+             context->copy_has_state = true;
+             return;
+         }
++        return;
++    } else if (perp_virgl_checkpoint_trace()) {
++        error_report("Neptune copy context %" PRIu32 " submitted %zu bytes, status %d",
++                     id, bytes, ret);
+     }
++    context->copy_has_state = true;
+ }
+ 
+@@ -396,5 +411,6 @@ static int perp_virgl_resume(PerpVirglCheckpointContext *context)
+ 
+ static int perp_virgl_write_context(QEMUFile *f, VirtIOGPU *g,
+-                                    PerpVirglCheckpointContext *context, uint64_t *graph_total)
++                                    PerpVirglCheckpointContext *context, uint64_t *graph_total,
++                                    bool trace)
+ {
+     struct virgl_renderer_neptune_d3d11_checkpoint graph = {
+@@ -413,4 +429,13 @@ static int perp_virgl_write_context(QEMUFile *f, VirtIOGPU *g,
+         ret = -EINVAL;
+     }
++    if (!ret && trace) {
++        error_report("Neptune checkpoint captured context %" PRIu32
++                     " (%" PRIu32 " objects, %" PRIu64 " bytes)",
++                     context->id, graph.object_count, graph.state_size);
++    }
++    if (!ret && !f) {
++        perp_virgl_free_scratch(graph.state_resource_id);
++        return 0;
++    }
+     if (!ret) {
+         ret = perp_virgl_write_context_blobs(f, g, context->id);
+@@ -734,4 +759,6 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     uint64_t total = 0, graph_total = 0;
+     unsigned nr_ctx = perp_virgl_contexts ? g_hash_table_size(perp_virgl_contexts) : 0;
++    bool inspect = perp_virgl_checkpoint_trace();
++    int context_error = 0;
+     int ret;
+ 
+@@ -798,7 +825,13 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+                 !g_hash_table_size(ctx->copy_attachments);
+             if (!ctx->id || (!neptune && !drained_copy)) {
+-                error_report("Neptune checkpoint cannot preserve context %" PRIu32 " capset %#x",
+-                             ctx->id, ctx->flags);
+-                return -ENOTSUP;
++                unsigned attachments = ctx->copy_attachments ?
++                    g_hash_table_size(ctx->copy_attachments) : 0;
++                error_report("Neptune checkpoint cannot preserve context %" PRIu32
++                             " capset %#x (copy state=%u, attachments=%u)",
++                             ctx->id, ctx->flags, ctx->copy_has_state, attachments);
++                if (!inspect) {
++                    return -ENOTSUP;
++                }
++                context_error = -ENOTSUP;
+             }
+             PerpVirglCheckpointContext context = { .id = ctx->id, .neptune = neptune };
+@@ -834,4 +867,8 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     }
+ 
++    bool can_capture = !ret;
++    if (can_capture) {
++        ret = context_error;
++    }
+     if (!ret) {
+         qemu_put_byte(f, gl->renderer_state == RS_INITED);
+@@ -848,12 +885,20 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     }
+ 
+-    for (unsigned i = 0; i < nr_ctx && !ret; i++) {
+-        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
+-        if (!context->neptune) {
+-            continue;
+-        }
+-        ret = perp_virgl_write_context(f, g, context, &graph_total);
+-        if (ret) {
+-            error_report("Neptune checkpoint refused for context %" PRIu32 ": %d", context->id, ret);
++    /* An explicit diagnostic can enumerate other parked contexts after
++     * the first write refusal. It never writes more data to a failed image. */
++    if (can_capture) {
++        for (unsigned i = 0; i < nr_ctx && (!ret || inspect); i++) {
++            PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++            if (!context->neptune) {
++                continue;
++            }
++            int result = perp_virgl_write_context(ret ? NULL : f, g, context, &graph_total, inspect);
++            if (result) {
++                error_report("Neptune checkpoint refused for context %" PRIu32 ": %d",
++                             context->id, result);
++                if (!ret) {
++                    ret = result;
++                }
++            }
+         }
+     }
