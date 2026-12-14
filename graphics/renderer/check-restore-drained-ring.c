@@ -15,6 +15,7 @@ enum {
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
    checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
+   sampler_id = 51, sampler_slot = 5,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -263,6 +264,115 @@ write_clear_command(uint64_t *words)
       .object_id = immediate_id, .cmd_size = cursor - base,
    };
    return header->cmd_size;
+}
+
+static const D3D11_SAMPLER_DESC sampler_desc = {
+   .Filter = D3D11_FILTER_MIN_MAG_MIP_POINT,
+   .AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
+   .AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
+   .AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
+   .MaxAnisotropy = 1,
+   .ComparisonFunc = D3D11_COMPARISON_NEVER,
+   .MaxLOD = 7,
+};
+
+static void
+create_bound_sampler(void)
+{
+   uint64_t words[16] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   const size_t border = offsetof(D3D11_SAMPLER_DESC, BorderColor);
+
+   append64(&cursor, 1);
+   memcpy(cursor, &sampler_desc, border);
+   cursor += border;
+   append64(&cursor, 4);
+   memcpy(cursor, (const uint8_t *)&sampler_desc + border, sizeof(sampler_desc) - border);
+   cursor += sizeof(sampler_desc) - border;
+   append64(&cursor, sampler_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateSamplerState),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+
+   cursor = base + sizeof(*header);
+   append32(&cursor, sampler_slot);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, sampler_id);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(PSSetSamplers),
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+expect_bound_sampler(uint8_t *bytes)
+{
+   const uint32_t offset = control_offset + reply_size;
+   struct npt_cmd_set_reply_stream stream = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                            NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+         .cmd_size = sizeof(stream),
+      },
+      .res_id = resource_id, .offset = offset, .size = reply_size,
+   };
+   memset(bytes + offset, 0, reply_size);
+   submit(&stream, sizeof(stream));
+
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append32(&cursor, sampler_slot);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, sampler_id + 100);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(PSGetSamplers), .cmd_flags = NPT_CMD_FLAG_REPLY,
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+   bool bound = false;
+   for (unsigned i = 0; i < 500; ++i) {
+      uint64_t id;
+      memcpy(&id, bytes + offset + sizeof(struct npt_reply_header) + sizeof(uint64_t),
+             sizeof(id));
+      if (id == sampler_id) {
+         bound = true;
+         break;
+      }
+      usleep(1000);
+   }
+   if (!bound) {
+      fprintf(stderr, "Pixel sampler did not return its original identity\n");
+      exit(33);
+   }
+
+   memset(bytes + offset, 0, reply_size);
+   submit(&stream, sizeof(stream));
+   struct npt_command_header get_desc = {
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11SamplerState,
+                              NPT_METHOD_ID3D11SamplerState_GetDesc),
+      .cmd_flags = NPT_CMD_FLAG_REPLY, .object_id = sampler_id,
+      .cmd_size = sizeof(get_desc),
+   };
+   submit(&get_desc, sizeof(get_desc));
+   const size_t max_lod = sizeof(struct npt_reply_header) + 2 * sizeof(uint64_t) +
+      offsetof(D3D11_SAMPLER_DESC, MaxLOD);
+   for (unsigned i = 0; i < 500; ++i) {
+      float actual;
+      memcpy(&actual, bytes + offset + max_lod, sizeof(actual));
+      if (actual == sampler_desc.MaxLOD)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Pixel sampler descriptor did not survive restore\n");
+   exit(33);
 }
 
 static void
@@ -560,8 +670,10 @@ int main(int argc, char **argv)
       submit(&update, sizeof(update));
       if (graph) {
          create_bound_target();
-         if (draw)
+         if (draw) {
             create_draw_pipeline(argv[3], argv[4]);
+            create_bound_sampler();
+         }
          expect_bound_target(bytes); /* hold a second registration of view_id */
          if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph) == 0)
             return 22;
@@ -657,7 +769,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 6 : 4) ||
+         if (state.graph.object_count != (draw ? 7 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes))
             return 23;
          memcpy(state.graph_bytes, graph_memory, state.graph.state_size);
@@ -706,6 +818,8 @@ int main(int argc, char **argv)
             return 26;
          release_object(view_id);
          expect_bound_target(bytes);
+         if (draw)
+            expect_bound_sampler(bytes);
       } else {
          struct virgl_renderer_neptune_texture_state invalid = state.texture;
          invalid.width = 0;
@@ -778,10 +892,10 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 6 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 7 || state.graph.state_size != original_size)
                return 32;
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
-            puts("draw-restore: resumed worker captured the six objects again");
+            puts("draw-restore: original pixel sampler binding survived in the resumed worker");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }

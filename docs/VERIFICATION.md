@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa dei sampler Direct3D
+
+- **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-samplers.patch) porta il grafo D3D11 alla versione 5 e conserva il descrittore del sampler e gli slot dei sei stadi shader. QEMU `5cb6415c…`, renderer `e8baceb5…`, server `40ebe0e8…`. Le due ricostruzioni della coppia renderer/server hanno digest identici.
+- **Prova mirata, PASS circoscritto.** In un nuovo worker, il getter del pixel shader restituisce lo stesso ID del sampler dallo slot salvato e il suo `MaxLOD` originale. Il draw sulla coda ripresa cambia i pixel attesi e il grafo può essere acquisito di nuovo.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot, Blocco note con testo non salvato e programma D3D11 attivi, il contesto 61 enumera i 33 sampler. Il totale sale da 6 a 39 oggetti su 103. Il rifiuto risulta dopo 13,864 s e la VM sorgente torna in esecuzione. Una ripetizione mirata del rifiuto precedente ha anche confermato direttamente lo stesso testo non salvato e un nuovo Present della stessa app. Il QCOW2 della main conserva la stessa identità e data di modifica. Ricevute e log locali in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Oggetti Direct3D della sessione Windows
 
 - **Componenti.** La [diagnostica](../graphics/renderer/checkpoint-d3d11-diagnostics.patch) del formato D3D11 v4 registra le identità, i tipi numerici e i conteggi al rifiuto. Relink verificato contro la .114, QEMU `6e32602e…`, renderer `c34aada8…`, server `a3363f7e…`. Le verifiche mirate della ricetta riprendono il ring e confermano il disegno DXMT con gli stessi shader e viewport.

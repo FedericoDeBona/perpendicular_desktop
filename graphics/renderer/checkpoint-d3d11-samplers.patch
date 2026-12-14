@@ -1,0 +1,163 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index c7f685d..4b5636d 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -42,4 +42,5 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11TEXTURE2D, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
++   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE,
+ };
+ 
+@@ -134,4 +135,41 @@ npt_d3d11_write_payload(uint8_t *payload, uint64_t capacity, uint64_t *offset,
+ }
+ 
++static const struct {
++   unsigned get, set;
++} npt_d3d11_sampler_slots[] = {
++   { NPT_VTBL_ID3D11DeviceContext_VSGetSamplers, NPT_VTBL_ID3D11DeviceContext_VSSetSamplers },
++   { NPT_VTBL_ID3D11DeviceContext_HSGetSamplers, NPT_VTBL_ID3D11DeviceContext_HSSetSamplers },
++   { NPT_VTBL_ID3D11DeviceContext_DSGetSamplers, NPT_VTBL_ID3D11DeviceContext_DSSetSamplers },
++   { NPT_VTBL_ID3D11DeviceContext_GSGetSamplers, NPT_VTBL_ID3D11DeviceContext_GSSetSamplers },
++   { NPT_VTBL_ID3D11DeviceContext_PSGetSamplers, NPT_VTBL_ID3D11DeviceContext_PSSetSamplers },
++   { NPT_VTBL_ID3D11DeviceContext_CSGetSamplers, NPT_VTBL_ID3D11DeviceContext_CSSetSamplers },
++};
++
++typedef uint32_t npt_d3d11_samplers[ARRAY_SIZE(npt_d3d11_sampler_slots)]
++                                  [D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
++
++static bool
++npt_d3d11_capture_samplers(struct hash_table *indices, ID3D11DeviceContext *context,
++                           npt_d3d11_samplers bound)
++{
++   bool ok = true;
++
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_sampler_slots); stage++) {
++      ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
++      PFN_ID3D11DeviceContext_PSGetSamplers get = NPT_COM_VTBL_FUNC(
++         PFN_ID3D11DeviceContext_PSGetSamplers, npt_com_vtable(context),
++         npt_d3d11_sampler_slots[stage].get);
++      get(context, 0, ARRAY_SIZE(samplers), samplers);
++      for (unsigned slot = 0; slot < ARRAY_SIZE(samplers); slot++) {
++         bound[stage][slot] = npt_d3d11_saved_index(indices, samplers[slot]);
++         if (samplers[slot]) {
++            ok = bound[stage][slot] && ok;
++            npt_com_release(samplers[slot]);
++         }
++      }
++   }
++   return ok;
++}
++
+ static bool
+ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *record,
+@@ -185,9 +223,12 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+    record->data.pipeline.viewports = viewport_count;
+    record->data.pipeline.scissors = scissor_count;
++   npt_d3d11_samplers samplers;
+    return viewport_count <= ARRAY_SIZE(viewports) && scissor_count <= ARRAY_SIZE(scissors) &&
++          npt_d3d11_capture_samplers(indices, object, samplers) &&
+           npt_d3d11_write_payload(payload, capacity, offset, viewports,
+                                   viewport_count * sizeof(*viewports)) &&
+           npt_d3d11_write_payload(payload, capacity, offset, scissors,
+-                                  scissor_count * sizeof(*scissors));
++                                  scissor_count * sizeof(*scissors)) &&
++          npt_d3d11_write_payload(payload, capacity, offset, samplers, sizeof(samplers));
+ }
+ 
+@@ -360,4 +401,10 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
++   if (record->type == NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE) {
++      D3D11_SAMPLER_DESC desc = {0};
++      NPT_D3D11_METHOD(object, ID3D11SamplerState_GetDesc)(object, &desc);
++      return npt_d3d11_write_payload(pixels, capacity, byte_count, &desc, sizeof(desc));
++   }
++
+    if (npt_d3d11_is_shader(record->type)) {
+       struct npt_identity *identity = npt_identity_find_locked(ctx, npt_object_identity_of(object));
+@@ -433,5 +480,6 @@ npt_d3d11_pipeline_bytes(const struct npt_d3d11_record *record)
+ {
+    return record->data.pipeline.viewports * sizeof(D3D11_VIEWPORT) +
+-          record->data.pipeline.scissors * sizeof(D3D11_RECT);
++          record->data.pipeline.scissors * sizeof(D3D11_RECT) +
++          sizeof(npt_d3d11_samplers);
+ }
+ 
+@@ -487,4 +535,16 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       return shader;
+    }
++   case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE: {
++      D3D11_SAMPLER_DESC desc;
++      ID3D11SamplerState *sampler = NULL;
++      if (sizeof(desc) > capacity - *offset)
++         return NULL;
++      memcpy(&desc, pixels + *offset, sizeof(desc));
++      if (NPT_FAILED(NPT_D3D11_METHOD(parent, ID3D11Device_CreateSamplerState)(
++         parent, &desc, &sampler)))
++         return NULL;
++      *offset += sizeof(desc);
++      return sampler;
++   }
+    case NPT_OBJECT_TYPE_ID3D11PIXELSHADER: {
+       const size_t size = record->data.shader_bytes;
+@@ -558,4 +618,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11VERTEXSHADER:
+       case NPT_OBJECT_TYPE_ID3D11PIXELSHADER:
++      case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE:
+       case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
+          const uint32_t type = r->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ?
+@@ -627,4 +688,32 @@ done:
+ }
+ 
++static bool
++npt_d3d11_restore_samplers(const struct npt_d3d11_record *records, void **objects,
++                           ID3D11DeviceContext *context, unsigned count,
++                           uint32_t device, const uint8_t *payload)
++{
++   npt_d3d11_samplers bound;
++   memcpy(bound, payload, sizeof(bound));
++
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_sampler_slots); stage++) {
++      ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
++      for (unsigned slot = 0; slot < ARRAY_SIZE(samplers); slot++) {
++         uint32_t index = bound[stage][slot];
++         if (!index)
++            continue;
++         if (index > count || records[index - 1].primary != index ||
++             records[index - 1].type != NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE ||
++             records[index - 1].parent != device)
++            return false;
++         samplers[slot] = objects[index - 1];
++      }
++      PFN_ID3D11DeviceContext_PSSetSamplers set = NPT_COM_VTBL_FUNC(
++         PFN_ID3D11DeviceContext_PSSetSamplers, npt_com_vtable(context),
++         npt_d3d11_sampler_slots[stage].set);
++      set(context, 0, ARRAY_SIZE(samplers), samplers);
++   }
++   return true;
++}
++
+ static bool
+ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **objects,
+@@ -668,5 +757,9 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+       const size_t viewport_bytes = r->data.pipeline.viewports * sizeof(*viewports);
+       memcpy(viewports, payloads[i], viewport_bytes);
+-      memcpy(scissors, payloads[i] + viewport_bytes, r->data.pipeline.scissors * sizeof(*scissors));
++      const size_t scissor_bytes = r->data.pipeline.scissors * sizeof(*scissors);
++      memcpy(scissors, payloads[i] + viewport_bytes, scissor_bytes);
++      if (!npt_d3d11_restore_samplers(records, objects, context, count, r->parent,
++                                      payloads[i] + viewport_bytes + scissor_bytes))
++         return false;
+       NPT_D3D11_METHOD(context, ID3D11DeviceContext_RSSetViewports)(
+          context, r->data.pipeline.viewports, viewports);
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 953003d..8c5ede6 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 4u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 5u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
