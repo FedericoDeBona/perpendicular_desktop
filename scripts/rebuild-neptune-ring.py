@@ -100,7 +100,8 @@ def main():
                                              'checkpoint-d3d11-targets.patch', 'checkpoint-d3d11-draw.patch',
                                              'checkpoint-d3d11-shared.patch', 'checkpoint-d3d11-aliases.patch',
                                              'checkpoint-d3d11-diagnostics.patch', 'checkpoint-d3d11-samplers.patch',
-                                             'checkpoint-d3d11-fixed-state.patch', 'checkpoint-d3d11-interfaces.patch')]
+                                             'checkpoint-d3d11-fixed-state.patch', 'checkpoint-d3d11-interfaces.patch',
+                                             'checkpoint-d3d11-buffers.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:

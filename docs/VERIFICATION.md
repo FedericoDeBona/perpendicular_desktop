@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa dei buffer Direct3D
+
+- **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-buffers.patch) porta il grafo D3D11 alla versione 8. QEMU `ba34bb1a…`, renderer `8ed9a54f…`, server `f4963b7e…`. Nel grafo entrano descrittore e contenuto dei buffer, slot vertex/index/constant e intervalli dei constant buffer per i contesti D3D11.1.
+- **Prova mirata, PASS circoscritto.** Il worker ricreato restituisce l’ID originale del constant buffer dal relativo slot. La cattura successiva contiene gli stessi 32 byte e il draw sul ring ripreso produce i pixel attesi. Il primo esito negativo dipendeva dal limite di 4 KiB del contenitore della prova, aumentato a 16 KiB per il solo grafo.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot, Blocco note con testo non salvato e il programma D3D11 attivi, il contesto 61 enumera 98 oggetti su 103. Il totale cresce degli 8 buffer rilevati. Il salvataggio rifiuta ancora il grafo in 13,847 s. Restano 2 viste shader resource e 3 input layout nel contesto 61. Ricevute e log locali in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Ripresa delle interfacce Direct3D estese
 
 - **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-interfaces.patch) porta il grafo D3D11 alla versione 7, con Device3, Context3, RenderTargetView1 e i due riferimenti video alle identità esistenti. QEMU `181133db…`, renderer `6f168013…`, server `7b09433d…`.

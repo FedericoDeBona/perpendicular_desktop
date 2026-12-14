@@ -14,8 +14,10 @@ enum {
    checkpoint_seqno = virtqueue_seqno + 1,
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
-   checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
+   checkpoint_id = 7, graph_id = 9, graph_bytes = 16384,
+   view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
    sampler_id = 51, sampler_slot = 5, rasterizer_id = 53, video_device_id = 55, video_context_id = 59,
+   buffer_id = 57, constant_slot = 3,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -109,7 +111,7 @@ struct checkpoint {
    struct virgl_renderer_neptune_ring_state ring_state;
    struct virgl_renderer_neptune_reply_stream_state control_reply;
    struct virgl_renderer_neptune_d3d11_checkpoint graph;
-   uint8_t graph_bytes[blob_bytes];
+   uint8_t graph_bytes[graph_bytes];
    uint32_t texels[texel_count];
    uint8_t ring[blob_bytes];
 };
@@ -443,6 +445,73 @@ expect_bound_rasterizer(uint8_t *bytes)
    exit(34);
 }
 
+static const uint32_t buffer_data[] = {
+   0x98765432, 0x05a3f911, 0x6412dd63, 0x1147b09c,
+   0x2087f017, 0xbb24f03e, 0x46df5181, 0x7bc12dd7,
+};
+
+static void
+create_bound_buffer(void)
+{
+   const D3D11_BUFFER_DESC desc = {
+      .ByteWidth = sizeof(buffer_data), .Usage = D3D11_USAGE_DEFAULT,
+      .BindFlags = D3D11_BIND_CONSTANT_BUFFER,
+   };
+   uint64_t words[14] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append64(&cursor, 1);
+   memcpy(cursor, &desc, sizeof(desc));
+   cursor += sizeof(desc);
+   append64(&cursor, 0);
+   append64(&cursor, buffer_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateBuffer),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+
+   struct {
+      struct npt_cmd_resource_update cmd;
+      uint32_t data[sizeof(buffer_data) / sizeof(buffer_data[0])];
+   } update = {
+      .cmd = {
+         .header = {
+            .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_RESOURCE,
+                                               NPT_TRANSPORT_RESOURCE_UPDATE),
+            .object_id = buffer_id, .cmd_size = sizeof(update),
+         },
+         .row_pitch = sizeof(buffer_data), .byte_size = sizeof(buffer_data),
+         .context_id = immediate_id,
+      },
+   };
+   memcpy(update.data, buffer_data, sizeof(buffer_data));
+   submit(&update, sizeof(update));
+   cursor = base + sizeof(*header);
+   append32(&cursor, constant_slot);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, buffer_id);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(PSSetConstantBuffers), .object_id = immediate_id,
+      .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+expect_buffer_bytes(const void *image, size_t bytes)
+{
+   const uint8_t *data = image;
+   for (size_t i = 0; i + sizeof(buffer_data) <= bytes; i++) {
+      if (!memcmp(data + i, buffer_data, sizeof(buffer_data)))
+         return;
+   }
+   fprintf(stderr, "D3D11 constant buffer contents were missing from the graph\n");
+   exit(36);
+}
+
 static void
 create_shader(const char *path, uint32_t type, uint64_t id)
 {
@@ -571,7 +640,7 @@ release_object(uint64_t id)
 }
 
 static void
-expect_interface_reply(uint8_t *bytes, void *request, size_t size,
+expect_interface_reply(uint8_t *bytes, void *request, size_t size, size_t extra,
                        uint64_t id, uint64_t primary, unsigned type)
 {
    const uint32_t offset = control_offset + reply_size;
@@ -588,7 +657,8 @@ expect_interface_reply(uint8_t *bytes, void *request, size_t size,
    submit(request, size);
    for (unsigned i = 0; i < 500; ++i) {
       struct npt_cmd_com_query_interface_reply reply;
-      memcpy(&reply, bytes + offset, sizeof(reply));
+      memcpy(&reply.header, bytes + offset, sizeof(reply.header));
+      memcpy(&reply.ref, bytes + offset + sizeof(reply.header) + extra, sizeof(reply.ref));
       if (!reply.header.cmd_return && reply.ref.id == id &&
           reply.ref.primary_id == primary && reply.ref.type == type)
          return;
@@ -610,7 +680,7 @@ request_interface(uint8_t *bytes, uint64_t primary, uint64_t id, const GUID *iid
       },
       .iid = *iid, .guest_id = id == primary ? id + 100 : id,
    };
-   expect_interface_reply(bytes, &query, sizeof(query), id, primary, type);
+   expect_interface_reply(bytes, &query, sizeof(query), 0, id, primary, type);
    if (id == primary)
       release_object(id);
 }
@@ -629,9 +699,28 @@ expect_device3_context(uint8_t *bytes)
       },
       .requested_id = immediate_id + 100,
    };
-   expect_interface_reply(bytes, &get, sizeof(get), immediate_id, immediate_id,
+   expect_interface_reply(bytes, &get, sizeof(get), 0, immediate_id, immediate_id,
                           NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3);
    release_object(immediate_id);
+}
+
+static void
+expect_constant_buffer(uint8_t *bytes)
+{
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append32(&cursor, constant_slot);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, buffer_id + 100);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(PSGetConstantBuffers), .cmd_flags = NPT_CMD_FLAG_REPLY,
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   expect_interface_reply(bytes, base, header->cmd_size, sizeof(uint64_t),
+                          buffer_id, buffer_id, NPT_OBJECT_TYPE_ID3D11BUFFER);
+   release_object(buffer_id);
 }
 
 struct texture_update {
@@ -674,16 +763,17 @@ expect_pixels(const void *actual, const void *expected)
 static void *
 allocate_blob(uint32_t id)
 {
+   const uint64_t capacity = id == graph_id ? graph_bytes : blob_bytes;
    const struct virgl_renderer_resource_create_blob_args create_blob = {
       .res_handle = id, .ctx_id = context_id,
       .blob_mem = VIRGL_RENDERER_BLOB_MEM_HOST3D,
-      .blob_flags = VIRGL_RENDERER_BLOB_FLAG_USE_MAPPABLE, .size = blob_bytes,
+      .blob_flags = VIRGL_RENDERER_BLOB_FLAG_USE_MAPPABLE, .size = capacity,
    };
    check(virgl_renderer_resource_create_blob(&create_blob), "blob");
    void *memory;
    uint64_t size;
    check(virgl_renderer_resource_map(id, &memory, &size), "map");
-   if (size != blob_bytes)
+   if (size != capacity)
       exit(1);
    return memory;
 }
@@ -813,6 +903,7 @@ int main(int argc, char **argv)
                               NPT_OBJECT_TYPE_ID3D11VIDEODEVICE);
             request_interface(bytes, immediate_id, video_context_id, &NPT_IID_ID3D11VideoContext,
                               NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
+            create_bound_buffer();
             create_bound_sampler();
             create_bound_rasterizer();
             create_draw_pipeline(argv[3], argv[4]);
@@ -912,9 +1003,12 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 10 : 4) ||
-             state.graph.state_size >= sizeof(state.graph_bytes))
+         if (state.graph.object_count != (draw ? 11 : 4) ||
+             state.graph.state_size >= sizeof(state.graph_bytes)) {
+            fprintf(stderr, "Captured %u graph objects in %llu bytes\n",
+                    state.graph.object_count, (unsigned long long)state.graph.state_size);
             return 23;
+         }
          memcpy(state.graph_bytes, graph_memory, state.graph.state_size);
       }
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
@@ -963,6 +1057,7 @@ int main(int argc, char **argv)
          expect_bound_target(bytes);
          if (draw) {
             expect_device3_context(bytes);
+            expect_constant_buffer(bytes);
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
          }
@@ -1038,11 +1133,13 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 10 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 11 || state.graph.state_size != original_size)
                return 32;
+            expect_buffer_bytes(graph_memory, state.graph.state_size);
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
             puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
             puts("draw-restore: Device3 returned the original immediate Context3 identity");
+            puts("draw-restore: constant buffer binding and bytes survived in the resumed worker");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }

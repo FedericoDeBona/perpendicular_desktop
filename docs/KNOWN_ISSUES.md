@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — buffer Direct3D ripresi nella prova mirata.** La candidata ricrea i descrittori e i byte dei buffer e riprende i binding. Il contesto Windows 61 passa da 90 a 98 oggetti enumerati su 103, includendo gli 8 buffer osservati. Restano 3 input layout e 2 viste shader resource nello stesso contesto. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-dei-buffer-direct3d)
+
 **14 dicembre — interfacce Direct3D estese riprese nella prova mirata.** La candidata ricrea Device3, Context3, RenderTargetView1 e i riferimenti VideoDevice e VideoContext sulle identità originali. Nel contesto Windows 61 risulta enumerato il gruppo di 90 oggetti su 103. Restano 8 buffer, 3 input layout e 2 viste shader resource. Prossimo passo, ricostruire i buffer e i loro binding. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-interfacce-direct3d-estese)
 
 **14 dicembre — stati di rendering implementati, grafo Windows ancora incompleto.** La candidata ricrea i descrittori di blend, rasterizzazione e profondità/stencil e i binding nel contesto. La prova mirata recupera il rasterizer attivo. Nella copia Windows il contesto 61 enumera 85 oggetti su 103, contro i 39 del formato precedente. Prossimo passo, ricostruire le interfacce estese osservate e poi buffer, viste shader resource e input layout. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-degli-stati-di-rendering-direct3d)

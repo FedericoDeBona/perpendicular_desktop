@@ -1,0 +1,359 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index d87b26c..bf5c476 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -30,4 +30,5 @@ struct npt_d3d11_record {
+       } pipeline;
+       uint32_t shader_bytes;
++      D3D11_BUFFER_DESC buffer;
+       struct {
+          uint32_t width, height, format, bind, misc, imported;
+@@ -44,5 +45,5 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+-   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE,
++   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11BUFFER,
+    NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE,
+    NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE, NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1,
+@@ -164,18 +165,37 @@ npt_d3d11_write_payload(uint8_t *payload, uint64_t capacity, uint64_t *offset,
+ }
+ 
++#define NPT_D3D11_STAGE(stage) { \
++   .get_sampler = NPT_VTBL_ID3D11DeviceContext_ ## stage ## GetSamplers, \
++   .set_sampler = NPT_VTBL_ID3D11DeviceContext_ ## stage ## SetSamplers, \
++   .get_buffer = NPT_VTBL_ID3D11DeviceContext_ ## stage ## GetConstantBuffers, \
++   .set_buffer = NPT_VTBL_ID3D11DeviceContext_ ## stage ## SetConstantBuffers, \
++   .get_buffer_range = NPT_VTBL_ID3D11DeviceContext1_ ## stage ## GetConstantBuffers1, \
++   .set_buffer_range = NPT_VTBL_ID3D11DeviceContext1_ ## stage ## SetConstantBuffers1, \
++}
++
+ static const struct {
+-   unsigned get, set;
+-} npt_d3d11_sampler_slots[] = {
+-   { NPT_VTBL_ID3D11DeviceContext_VSGetSamplers, NPT_VTBL_ID3D11DeviceContext_VSSetSamplers },
+-   { NPT_VTBL_ID3D11DeviceContext_HSGetSamplers, NPT_VTBL_ID3D11DeviceContext_HSSetSamplers },
+-   { NPT_VTBL_ID3D11DeviceContext_DSGetSamplers, NPT_VTBL_ID3D11DeviceContext_DSSetSamplers },
+-   { NPT_VTBL_ID3D11DeviceContext_GSGetSamplers, NPT_VTBL_ID3D11DeviceContext_GSSetSamplers },
+-   { NPT_VTBL_ID3D11DeviceContext_PSGetSamplers, NPT_VTBL_ID3D11DeviceContext_PSSetSamplers },
+-   { NPT_VTBL_ID3D11DeviceContext_CSGetSamplers, NPT_VTBL_ID3D11DeviceContext_CSSetSamplers },
++   unsigned get_sampler, set_sampler, get_buffer, set_buffer;
++   unsigned get_buffer_range, set_buffer_range;
++} npt_d3d11_stages[] = {
++   NPT_D3D11_STAGE(VS), NPT_D3D11_STAGE(HS), NPT_D3D11_STAGE(DS),
++   NPT_D3D11_STAGE(GS), NPT_D3D11_STAGE(PS), NPT_D3D11_STAGE(CS),
+ };
++#undef NPT_D3D11_STAGE
+ 
+-typedef uint32_t npt_d3d11_samplers[ARRAY_SIZE(npt_d3d11_sampler_slots)]
++typedef uint32_t npt_d3d11_samplers[ARRAY_SIZE(npt_d3d11_stages)]
+                                   [D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
+ 
++struct npt_d3d11_buffer_bindings {
++   uint32_t vertex[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
++   UINT stride[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
++   UINT offset[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
++   uint32_t index, index_format, index_offset, ranges;
++   struct {
++      uint32_t ids[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
++      UINT first[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
++      UINT count[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
++   } constants[ARRAY_SIZE(npt_d3d11_stages)];
++};
++
+ static bool
+ npt_d3d11_capture_samplers(struct hash_table *indices, ID3D11DeviceContext *context,
+@@ -184,9 +204,9 @@ npt_d3d11_capture_samplers(struct hash_table *indices, ID3D11DeviceContext *cont
+    bool ok = true;
+ 
+-   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_sampler_slots); stage++) {
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_stages); stage++) {
+       ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
+       PFN_ID3D11DeviceContext_PSGetSamplers get = NPT_COM_VTBL_FUNC(
+          PFN_ID3D11DeviceContext_PSGetSamplers, npt_com_vtable(context),
+-         npt_d3d11_sampler_slots[stage].get);
++         npt_d3d11_stages[stage].get_sampler);
+       get(context, 0, ARRAY_SIZE(samplers), samplers);
+       for (unsigned slot = 0; slot < ARRAY_SIZE(samplers); slot++) {
+@@ -233,4 +253,59 @@ npt_d3d11_capture_fixed_bindings(struct hash_table *indices, ID3D11DeviceContext
+ }
+ 
++static bool
++npt_d3d11_capture_buffer_ids(struct hash_table *indices, uint32_t *ids,
++                             ID3D11Buffer **buffers, unsigned count)
++{
++   bool ok = true;
++
++   for (unsigned i = 0; i < count; i++) {
++      ids[i] = npt_d3d11_saved_index(indices, buffers[i]);
++      if (buffers[i]) {
++         ok = ids[i] && ok;
++         npt_com_release(buffers[i]);
++      }
++   }
++   return ok;
++}
++
++static bool
++npt_d3d11_capture_buffer_bindings(struct hash_table *indices, ID3D11DeviceContext *context,
++                                   struct npt_d3d11_buffer_bindings *bindings)
++{
++   ID3D11Buffer *vertex[ARRAY_SIZE(bindings->vertex)] = {0}, *index = NULL;
++   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_IAGetVertexBuffers)(
++      context, 0, ARRAY_SIZE(vertex), vertex, bindings->stride, bindings->offset);
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_IAGetIndexBuffer)(
++      context, &index, &format, &bindings->index_offset);
++   bindings->index_format = format;
++   bool ok = npt_d3d11_capture_buffer_ids(indices, bindings->vertex, vertex, ARRAY_SIZE(vertex));
++   ok = npt_d3d11_capture_buffer_ids(indices, &bindings->index, &index, 1) && ok;
++
++   void *context1 = NULL;
++   bindings->ranges = NPT_SUCCEEDED(npt_com_query_interface(
++      context, &NPT_IID_ID3D11DeviceContext1, &context1)) && context1;
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_stages); stage++) {
++      ID3D11Buffer *buffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {0};
++      if (bindings->ranges) {
++         PFN_ID3D11DeviceContext1_PSGetConstantBuffers1 get = NPT_COM_VTBL_FUNC(
++            PFN_ID3D11DeviceContext1_PSGetConstantBuffers1, npt_com_vtable(context1),
++            npt_d3d11_stages[stage].get_buffer_range);
++         get(context1, 0, ARRAY_SIZE(buffers), buffers,
++             bindings->constants[stage].first, bindings->constants[stage].count);
++      } else {
++         PFN_ID3D11DeviceContext_PSGetConstantBuffers get = NPT_COM_VTBL_FUNC(
++            PFN_ID3D11DeviceContext_PSGetConstantBuffers, npt_com_vtable(context),
++            npt_d3d11_stages[stage].get_buffer);
++         get(context, 0, ARRAY_SIZE(buffers), buffers);
++      }
++      ok = npt_d3d11_capture_buffer_ids(
++         indices, bindings->constants[stage].ids, buffers, ARRAY_SIZE(buffers)) && ok;
++   }
++   if (context1)
++      npt_com_release(context1);
++   return ok;
++}
++
+ static bool
+ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *record,
+@@ -286,7 +361,9 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+    npt_d3d11_samplers samplers;
+    struct npt_d3d11_fixed_bindings fixed = {0};
++   struct npt_d3d11_buffer_bindings buffers = {0};
+    return viewport_count <= ARRAY_SIZE(viewports) && scissor_count <= ARRAY_SIZE(scissors) &&
+           npt_d3d11_capture_samplers(indices, object, samplers) &&
+           npt_d3d11_capture_fixed_bindings(indices, object, &fixed) &&
++          npt_d3d11_capture_buffer_bindings(indices, object, &buffers) &&
+           npt_d3d11_write_payload(payload, capacity, offset, viewports,
+                                   viewport_count * sizeof(*viewports)) &&
+@@ -294,5 +371,6 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+                                   scissor_count * sizeof(*scissors)) &&
+           npt_d3d11_write_payload(payload, capacity, offset, samplers, sizeof(samplers)) &&
+-          npt_d3d11_write_payload(payload, capacity, offset, &fixed, sizeof(fixed));
++          npt_d3d11_write_payload(payload, capacity, offset, &fixed, sizeof(fixed)) &&
++          npt_d3d11_write_payload(payload, capacity, offset, &buffers, sizeof(buffers));
+ }
+ 
+@@ -452,4 +530,44 @@ npt_d3d11_fixed_get_desc(uint32_t type, void *object, union npt_d3d11_fixed_desc
+ }
+ 
++static bool
++npt_d3d11_capture_buffer(ID3D11Buffer *buffer, ID3D11Device *device,
++                         D3D11_BUFFER_DESC *desc, uint8_t *pixels,
++                         uint64_t capacity, uint64_t *offset)
++{
++   NPT_D3D11_METHOD(buffer, ID3D11Buffer_GetDesc)(buffer, desc);
++   if (!desc->ByteWidth || desc->ByteWidth > capacity - *offset)
++      return false;
++
++   const D3D11_BUFFER_DESC readback = {
++      .ByteWidth = desc->ByteWidth, .Usage = D3D11_USAGE_STAGING,
++      .CPUAccessFlags = D3D11_CPU_ACCESS_READ,
++   };
++   ID3D11Buffer *staging = NULL;
++   if (NPT_FAILED(NPT_D3D11_METHOD(device, ID3D11Device_CreateBuffer)(
++       device, &readback, NULL, &staging)) || !staging)
++      return false;
++   ID3D11DeviceContext *context = NULL;
++   NPT_D3D11_METHOD(device, ID3D11Device_GetImmediateContext)(device, &context);
++   if (!context) {
++      npt_com_release(staging);
++      return false;
++   }
++
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_CopyResource)(
++      context, (ID3D11Resource *)staging, (ID3D11Resource *)buffer);
++   D3D11_MAPPED_SUBRESOURCE mapped = {0};
++   const HRESULT result = NPT_D3D11_METHOD(context, ID3D11DeviceContext_Map)(
++      context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped);
++   bool ok = false;
++   if (NPT_SUCCEEDED(result)) {
++      ok = mapped.pData && npt_d3d11_write_payload(pixels, capacity, offset,
++                                                  mapped.pData, desc->ByteWidth);
++      NPT_D3D11_METHOD(context, ID3D11DeviceContext_Unmap)(context, (ID3D11Resource *)staging, 0);
++   }
++   npt_com_release(context);
++   npt_com_release(staging);
++   return ok;
++}
++
+ static bool
+ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+@@ -530,4 +648,8 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
++   if (record->type == NPT_OBJECT_TYPE_ID3D11BUFFER)
++      return npt_d3d11_capture_buffer(object, objects[record->parent - 1],
++                                      &record->data.buffer, pixels, capacity, byte_count);
++
+    if (record->type == NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE) {
+       D3D11_SAMPLER_DESC desc = {0};
+@@ -610,5 +732,6 @@ npt_d3d11_pipeline_bytes(const struct npt_d3d11_record *record)
+    return record->data.pipeline.viewports * sizeof(D3D11_VIEWPORT) +
+           record->data.pipeline.scissors * sizeof(D3D11_RECT) +
+-          sizeof(npt_d3d11_samplers) + sizeof(struct npt_d3d11_fixed_bindings);
++          sizeof(npt_d3d11_samplers) + sizeof(struct npt_d3d11_fixed_bindings) +
++          sizeof(struct npt_d3d11_buffer_bindings);
+ }
+ 
+@@ -748,4 +871,16 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       return state;
+    }
++   case NPT_OBJECT_TYPE_ID3D11BUFFER: {
++      const D3D11_BUFFER_DESC *desc = &record->data.buffer;
++      if (!desc->ByteWidth || desc->ByteWidth > capacity - *offset)
++         return NULL;
++      const D3D11_SUBRESOURCE_DATA data = { .pSysMem = pixels + *offset };
++      ID3D11Buffer *buffer = NULL;
++      if (NPT_FAILED(NPT_D3D11_METHOD(parent, ID3D11Device_CreateBuffer)(
++         parent, desc, &data, &buffer)))
++         return NULL;
++      *offset += desc->ByteWidth;
++      return buffer;
++   }
+    case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE: {
+       D3D11_SAMPLER_DESC desc;
+@@ -847,4 +982,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11PIXELSHADER:
+       case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE:
++      case NPT_OBJECT_TYPE_ID3D11BUFFER:
+       case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE:
+       case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE:
+@@ -932,5 +1068,5 @@ npt_d3d11_restore_samplers(const struct npt_d3d11_record *records, void **object
+    memcpy(bound, payload, sizeof(bound));
+ 
+-   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_sampler_slots); stage++) {
++   for (unsigned stage = 0; stage < ARRAY_SIZE(npt_d3d11_stages); stage++) {
+       ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
+       for (unsigned slot = 0; slot < ARRAY_SIZE(samplers); slot++) {
+@@ -946,5 +1082,5 @@ npt_d3d11_restore_samplers(const struct npt_d3d11_record *records, void **object
+       PFN_ID3D11DeviceContext_PSSetSamplers set = NPT_COM_VTBL_FUNC(
+          PFN_ID3D11DeviceContext_PSSetSamplers, npt_com_vtable(context),
+-         npt_d3d11_sampler_slots[stage].set);
++         npt_d3d11_stages[stage].set_sampler);
+       set(context, 0, ARRAY_SIZE(samplers), samplers);
+    }
+@@ -998,4 +1134,82 @@ npt_d3d11_restore_fixed_bindings(const struct npt_d3d11_record *records, void **
+ }
+ 
++static bool
++npt_d3d11_read_buffer_ids(const struct npt_d3d11_record *records, void **objects,
++                          uint32_t count, uint32_t device, uint32_t bind,
++                          const uint32_t *ids, ID3D11Buffer **buffers, unsigned slots)
++{
++   for (unsigned i = 0; i < slots; i++) {
++      uint32_t index = ids[i];
++      buffers[i] = NULL;
++      if (!index)
++         continue;
++      if (index > count)
++         return false;
++      const struct npt_d3d11_record *r = &records[index - 1];
++      if (r->primary != index || r->type != NPT_OBJECT_TYPE_ID3D11BUFFER ||
++          r->parent != device || !(r->data.buffer.BindFlags & bind))
++         return false;
++      buffers[i] = objects[index - 1];
++   }
++   return true;
++}
++
++static bool
++npt_d3d11_restore_buffer_bindings(const struct npt_d3d11_record *records, void **objects,
++                                  ID3D11DeviceContext *context, uint32_t count,
++                                  uint32_t device, const uint8_t *payload)
++{
++   struct npt_d3d11_buffer_bindings b;
++   memcpy(&b, payload, sizeof(b));
++   ID3D11Buffer *vertex[ARRAY_SIZE(b.vertex)], *index = NULL;
++   ID3D11Buffer *constants[ARRAY_SIZE(b.constants)][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
++   if (b.ranges > 1 ||
++       !npt_d3d11_read_buffer_ids(records, objects, count, device, D3D11_BIND_VERTEX_BUFFER,
++                                  b.vertex, vertex, ARRAY_SIZE(vertex)) ||
++       !npt_d3d11_read_buffer_ids(records, objects, count, device, D3D11_BIND_INDEX_BUFFER,
++                                  &b.index, &index, 1) ||
++       (index && b.index_format != DXGI_FORMAT_R16_UINT && b.index_format != DXGI_FORMAT_R32_UINT))
++      return false;
++
++   for (unsigned stage = 0; stage < ARRAY_SIZE(constants); stage++) {
++      if (!npt_d3d11_read_buffer_ids(records, objects, count, device, D3D11_BIND_CONSTANT_BUFFER,
++                                    b.constants[stage].ids, constants[stage], ARRAY_SIZE(constants[stage])))
++         return false;
++      for (unsigned slot = 0; slot < ARRAY_SIZE(constants[stage]); slot++) {
++         const UINT first = b.constants[stage].first[slot], length = b.constants[stage].count[slot];
++         if (constants[stage][slot] &&
++             (first > UINT32_MAX / 16 ||
++              length > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT))
++            return false;
++      }
++   }
++   void *context1 = NULL;
++   if (b.ranges && (NPT_FAILED(npt_com_query_interface(context, &NPT_IID_ID3D11DeviceContext1,
++                                                       &context1)) || !context1))
++      return false;
++
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_IASetVertexBuffers)(
++      context, 0, ARRAY_SIZE(vertex), vertex, b.stride, b.offset);
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_IASetIndexBuffer)(
++      context, index, b.index_format, b.index_offset);
++   for (unsigned stage = 0; stage < ARRAY_SIZE(constants); stage++) {
++      if (context1) {
++         PFN_ID3D11DeviceContext1_PSSetConstantBuffers1 set = NPT_COM_VTBL_FUNC(
++            PFN_ID3D11DeviceContext1_PSSetConstantBuffers1, npt_com_vtable(context1),
++            npt_d3d11_stages[stage].set_buffer_range);
++         set(context1, 0, ARRAY_SIZE(constants[stage]), constants[stage],
++             b.constants[stage].first, b.constants[stage].count);
++      } else {
++         PFN_ID3D11DeviceContext_PSSetConstantBuffers set = NPT_COM_VTBL_FUNC(
++            PFN_ID3D11DeviceContext_PSSetConstantBuffers, npt_com_vtable(context),
++            npt_d3d11_stages[stage].set_buffer);
++         set(context, 0, ARRAY_SIZE(constants[stage]), constants[stage]);
++      }
++   }
++   if (context1)
++      npt_com_release(context1);
++   return true;
++}
++
+ static bool
+ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **objects,
+@@ -1042,7 +1256,9 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+       memcpy(scissors, payloads[i] + viewport_bytes, scissor_bytes);
+       const uint8_t *samplers = payloads[i] + viewport_bytes + scissor_bytes;
++      const uint8_t *fixed = samplers + sizeof(npt_d3d11_samplers);
+       if (!npt_d3d11_restore_samplers(records, objects, context, count, r->parent, samplers) ||
+-          !npt_d3d11_restore_fixed_bindings(records, objects, context, count, r->parent,
+-                                            samplers + sizeof(npt_d3d11_samplers)))
++          !npt_d3d11_restore_fixed_bindings(records, objects, context, count, r->parent, fixed) ||
++          !npt_d3d11_restore_buffer_bindings(records, objects, context, count, r->parent,
++                                             fixed + sizeof(struct npt_d3d11_fixed_bindings)))
+          return false;
+       NPT_D3D11_METHOD(context, ID3D11DeviceContext_RSSetViewports)(
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 3709b81..6264c80 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 7u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 8u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
