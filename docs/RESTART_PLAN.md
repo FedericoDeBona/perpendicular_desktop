@@ -1,5 +1,7 @@
 # Piano di lavoro — desktop Windows su Mac
 
+**14 dicembre — obiettivo attivo sulla VM principale.** Dopo Esci o ⌘Q e la terminazione dei processi VM, la riapertura di Perpendicular deve recuperare automaticamente il documento non salvato e l'app 3D già in esecuzione. La verifica deve includere nuovo input e rendering accelerato nella stessa sessione. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
+
 **14 dicembre — requisito corrente per Esci e ⌘Q.** Salvare e ripristinare lo stato lato QEMU come fa UTM sui profili compatibili. La VM principale conserva il profilo accelerato e la X mantiene il comportamento della sola finestra. Le prove S4 restano nel diario. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 
 **2 dicembre, chiarimento dell'utente — sospensione persistente.** Il pulsante rosso chiude la vista e lascia Windows in esecuzione come prima. L'uscita completa deve salvare lo stato su disco, terminare Perpendicular e QEMU e riprendere la stessa sessione all'apertura successiva. La pausa in RAM .113 è superata come comportamento di chiusura. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
