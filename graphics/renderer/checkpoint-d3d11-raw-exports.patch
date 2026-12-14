@@ -1,0 +1,241 @@
+diff --git a/src/neptune/npt_context.c b/src/neptune/npt_context.c
+index 4867264..9ffc70a 100644
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -1845,4 +1845,5 @@ npt_context_create_resource(struct npt_context *ctx,
+                   res->checkpoint_attachment = false;
+                   res->checkpoint_export_blob = pb->blob_id;
++                  res->checkpoint_export_format = pb->virgl_format;
+                   res->checkpoint_texture_cookie = pb->checkpoint_texture_cookie;
+                }
+diff --git a/src/neptune/npt_context.h b/src/neptune/npt_context.h
+index fe3f4ed..0cb9ae4 100644
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -81,4 +81,5 @@ struct npt_resource {
+    bool zombie;
+    uint64_t checkpoint_export_blob;
++   uint32_t checkpoint_export_format;
+    bool checkpoint_attachment;
+    uint64_t checkpoint_generation;
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index ae1b17b..e61b681 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -6,4 +6,8 @@
+ #include "npt_transport_defs.h"
+ #include <time.h>
++#ifdef __APPLE__
++#include <sys/stat.h>
++#include "virgl_hw.h"
++#endif
+ 
+ #define NPT_D3D11_CHECKPOINT_MAGIC UINT32_C(0x50443344)
+@@ -17,4 +21,10 @@ struct npt_d3d11_image {
+    uint32_t magic, version, count, attachments;
+    uint64_t byte_count;
++   uint32_t raw_exports, reserved;
++};
++
++struct npt_d3d11_raw_export {
++   uint64_t id, bytes;
++   uint32_t format, reserved;
+ };
+ 
+@@ -512,28 +522,85 @@ npt_d3d11_has_export_record(const struct npt_d3d11_record *records, uint32_t cou
+ }
+ 
+-static void
+-npt_d3d11_report_missing_exports(struct npt_context *ctx, const struct npt_d3d11_record *records,
+-                                 uint32_t count)
++#ifdef __APPLE__
++static uint64_t
++npt_d3d11_raw_export_extent(uint64_t bytes, uint32_t format, uint64_t capacity)
++{
++   const unsigned page_size = getpagesize();
++   if (!bytes || bytes > capacity || bytes > UINT32_MAX || format >= VIRGL_FORMAT_MAX)
++      return 0;
++   const uint64_t padded = (bytes + page_size - 1) & ~(uint64_t)(page_size - 1);
++   return padded <= capacity ? padded : 0;
++}
++
++static bool
++npt_d3d11_write_raw_export(uint8_t *image, uint64_t capacity, uint64_t *offset,
++                           const struct npt_d3d11_raw_export *blob, int fd)
++{
++   struct stat status;
++   if (!npt_d3d11_write_payload(image, capacity, offset, blob, sizeof(*blob)))
++      return false;
++   const uint64_t extent = npt_d3d11_raw_export_extent(blob->bytes, blob->format, capacity - *offset);
++   if (!extent || fstat(fd, &status) || status.st_size != extent)
++      return false;
++   void *data = mmap(NULL, extent, PROT_READ, MAP_SHARED, fd, 0);
++   if (data == MAP_FAILED)
++      return false;
++   const bool ok = npt_d3d11_write_payload(image, capacity, offset, data, extent);
++   munmap(data, extent);
++   return ok;
++}
++#endif
++
++static bool
++npt_d3d11_capture_raw_exports(struct npt_context *ctx, const struct npt_d3d11_record *records,
++                              uint32_t count, uint8_t *image, uint64_t capacity, uint64_t *offset,
++                              uint32_t expected, uint32_t scanout)
+ {
++#ifndef __APPLE__
++   return !expected;
++#else
++   uint32_t captured = 0;
++   bool ok = true;
+    mtx_lock(&ctx->pending_blob_mutex);
+    hash_table_foreach(ctx->pending_blob_table, e) {
+       const struct npt_pending_blob *blob = e->data;
+-      if (!npt_d3d11_has_export_record(records, count, blob->blob_id))
+-         npt_log("D3D11 checkpoint pending blob %" PRIu64 " has no texture record, %" PRIu64 " bytes",
+-                 blob->blob_id, blob->size);
++      if (npt_d3d11_has_export_record(records, count, blob->blob_id))
++         continue;
++      const struct npt_d3d11_raw_export desc = {
++         .id = blob->blob_id, .bytes = blob->size, .format = blob->virgl_format,
++      };
++      if (blob->fd_type != NPT_SHARED_FD_TYPE || captured == expected ||
++          !npt_d3d11_write_raw_export(image, capacity, offset, &desc, blob->fd)) {
++         ok = false;
++         break;
++      }
++      captured++;
+    }
+    mtx_unlock(&ctx->pending_blob_mutex);
++   if (!ok)
++      return false;
+ 
+    mtx_lock(&ctx->resource_mutex);
+    hash_table_foreach(ctx->resource_table, e) {
+       const struct npt_resource *res = e->data;
+-      if (res->checkpoint_export_blob &&
+-          !npt_d3d11_has_export_record(records, count, res->checkpoint_export_blob)) {
+-         npt_log("D3D11 checkpoint resource %u blob %" PRIu64
+-                 " has no texture record, %zu bytes, cookie %" PRIu64,
+-                 res->res_id, res->checkpoint_export_blob, res->size, res->checkpoint_texture_cookie);
++      if (!res->checkpoint_export_blob ||
++          npt_d3d11_has_export_record(records, count, res->checkpoint_export_blob))
++         continue;
++      const struct npt_d3d11_raw_export desc = {
++         .id = res->checkpoint_export_blob, .bytes = res->size,
++         .format = res->checkpoint_export_format,
++      };
++      if (res->zombie || res->fd_type != NPT_SHARED_FD_TYPE || res->res_id == scanout ||
++          captured == expected || !npt_d3d11_write_raw_export(image, capacity, offset, &desc, res->u.fd)) {
++         npt_log("D3D11 checkpoint refused raw resource %u blob %" PRIu64 " (scanout %u)",
++                 res->res_id, desc.id, scanout);
++         ok = false;
++         break;
+       }
++      captured++;
+    }
+    mtx_unlock(&ctx->resource_mutex);
++   return ok && captured == expected;
++#endif
+ }
+ 
+@@ -967,10 +1034,15 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+          exports++;
+    }
++   uint32_t raw_exports = 0;
+    if (ok) {
+-      uint32_t attached_exports = npt_d3d11_count_exports(ctx);
+-      if (exports != attached_exports) {
+-         npt_log("D3D11 checkpoint captured %u of %u exports", exports, attached_exports);
+-         npt_d3d11_report_missing_exports(ctx, records, count);
++      const uint32_t all_exports = npt_d3d11_count_exports(ctx);
++      if (exports > all_exports || all_exports - exports > NPT_D3D11_MAX_ATTACHMENTS) {
+          ok = false;
++      } else if (exports != all_exports) {
++         raw_exports = all_exports - exports;
++         ok = npt_d3d11_capture_raw_exports(ctx, records, count, blob->u.data, blob->size,
++                                           &bytes, raw_exports, request->scanout_resource_id);
++         npt_log("D3D11 checkpoint %s %u raw exports alongside %u texture exports",
++                 ok ? "captured" : "refused", raw_exports, exports);
+       }
+    }
+@@ -983,4 +1055,5 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+       .magic = NPT_D3D11_CHECKPOINT_MAGIC, .version = request->version,
+       .count = count, .attachments = attachment_count, .byte_count = bytes,
++      .raw_exports = raw_exports,
+    };
+    memcpy(blob->u.data, &image, sizeof(image));
+@@ -1817,4 +1890,41 @@ npt_d3d11_discard_restore(struct npt_context *ctx)
+ }
+ 
++static bool
++npt_d3d11_restore_raw_exports(struct npt_context *ctx, const uint8_t *image,
++                              uint64_t capacity, uint64_t *offset, uint32_t count)
++{
++#ifndef __APPLE__
++   return !count;
++#else
++   for (uint32_t i = 0; i < count; i++) {
++      struct npt_d3d11_raw_export blob;
++      if (sizeof(blob) > capacity - *offset)
++         return false;
++      memcpy(&blob, image + *offset, sizeof(blob));
++      *offset += sizeof(blob);
++      const uint64_t extent = npt_d3d11_raw_export_extent(blob.bytes, blob.format, capacity - *offset);
++      if (!extent || !blob.id || blob.reserved)
++         return false;
++      int fd = os_create_anonymous_file(extent, "npt-exp");
++      if (fd < 0)
++         return false;
++      void *data = mmap(NULL, extent, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++      if (data == MAP_FAILED) {
++         close(fd);
++         return false;
++      }
++      memcpy(data, image + *offset, extent);
++      munmap(data, extent);
++      if (!npt_context_register_pending_blob(ctx, blob.id, NPT_SHARED_FD_TYPE,
++                                             fd, blob.bytes, blob.format, 0)) {
++         close(fd);
++         return false;
++      }
++      *offset += extent;
++   }
++   return true;
++#endif
++}
++
+ static struct npt_d3d11_restore_plan *
+ npt_d3d11_prepare(struct npt_context *ctx, struct npt_resource *blob,
+@@ -1831,4 +1941,5 @@ npt_d3d11_prepare(struct npt_context *ctx, struct npt_resource *blob,
+        image.byte_count != capacity || image.count > NPT_D3D11_MAX_OBJECTS ||
+        image.attachments > NPT_D3D11_MAX_ATTACHMENTS ||
++       image.raw_exports > NPT_D3D11_MAX_ATTACHMENTS || image.reserved ||
+        (image.attachments && request->phase != VIRGL_RENDERER_NEPTUNE_D3D11_PREPARE))
+       return NULL;
+@@ -1868,5 +1979,6 @@ npt_d3d11_prepare(struct npt_context *ctx, struct npt_resource *blob,
+          goto fail;
+    }
+-   if (offset != capacity)
++   if (!npt_d3d11_restore_raw_exports(ctx, plan->bytes, capacity, &offset, image.raw_exports) ||
++       offset != capacity)
+       goto fail;
+ 
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index e0ab697..62076d6 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 16u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 17u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
+@@ -390,3 +390,6 @@ struct virgl_renderer_neptune_d3d11_checkpoint {
+     * with this many uint32_t resource IDs to attach before FINISH. */
+    uint32_t attachment_count;
++   /* CAPTURE refuses to save the selected scanout as raw SHM without
++    * its producer texture. A zero value means no selected scanout. */
++   uint32_t scanout_resource_id;
+ };

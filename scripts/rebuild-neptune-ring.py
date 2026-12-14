@@ -96,19 +96,7 @@ def main():
         if sections(baseline) != sections(native / member):
             raise ValueError('Baseline code and data differ: ' + member)
 
-    patches = [RENDERER / name for name in ('restore-drained-ring.patch',
-                                             'restore-d3d11-texture.patch', 'capture-neptune-rings.patch',
-                                             'checkpoint-d3d11-targets.patch', 'checkpoint-d3d11-draw.patch',
-                                             'checkpoint-d3d11-shared.patch', 'checkpoint-d3d11-aliases.patch',
-                                             'checkpoint-d3d11-diagnostics.patch', 'checkpoint-d3d11-samplers.patch',
-                                             'checkpoint-d3d11-fixed-state.patch', 'checkpoint-d3d11-interfaces.patch',
-                                             'checkpoint-d3d11-buffers.patch', 'checkpoint-d3d11-shader-views.patch',
-                                             'checkpoint-d3d11-input-layout.patch',
-                                             'checkpoint-d3d11-view-diagnostics.patch',
-                                             'checkpoint-d3d11-buffer-views.patch', 'checkpoint-d3d11-fences.patch',
-                                             'checkpoint-d3d11-alpha-textures.patch',
-                                             'checkpoint-d3d11-texture-usage.patch',
-                                             'checkpoint-d3d11-tessellation.patch')]
+    patches = [RENDERER / name for name in pins['patches']]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:

@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Superfici condivise conservate dopo il rilascio del produttore
+
+- **App principale, v15 e v16.** Il contesto di copia VirGL2 supera la cattura. Il grafo v15 rifiuta una texture del compositore con `MiscFlags=0x40000002`. La v16 conserva la combinazione osservata e acquisisce il contesto DWM di 235 oggetti (84.685.708 byte). Due risorse nel contesto 15 (1.024 byte ciascuna) restano importate da DWM dopo il rilascio degli oggetti originari. La cattura complessiva viene rifiutata in 14,042 s e la stessa VM con il desktop nativo riprende.
+- **Correzione v17.** Il [renderer](../graphics/renderer/checkpoint-d3d11-raw-exports.patch) conserva identificativo, formato e memoria condivisa e ripristina le risorse prima degli alias. Il [controllo QEMU](../memory/qemu/neptune-checkpoint-scanout-export.patch) richiede ancora un oggetto produttore per l’uscita video selezionata. Il primo caricamento mirato fallisce perché il nome transitorio di `shm_open` supera il limite macOS. Con il nome corretto la superficie originale torna con gli stessi pixel ciano, accetta una nuova copia rossa nel nuovo processo e il renderer nativo pubblica un nuovo frame verificato pixel per pixel. QEMU e i worker precedenti sono terminati prima del caricamento.
+- **Pacchetto.** Ricevute dei due builder e [controllo di compatibilità](../scripts/neptune-checkpoint-runtime.py) confrontano patch, shader di prova ed eseguibili. Verifiche di firma, CPU idle, RAM, OpenGL 0.2.35, x86 0.1.1 e video 0.1.7 superate sul bundle di build. Distribuzione e ciclo dal menu nella main da verificare. Evidenze locali in `QA/vmstate-windows-detached-20261214-4IU8ZW` e nella directory di lavoro privata del grafo v17.
+
 ## 14 dicembre — Texture immutabili, staging e shader di tassellazione
 
 - **Componenti.** Il [grafo v14](../graphics/renderer/checkpoint-d3d11-texture-usage.patch) riprende texture immutabili e di staging con gli attributi di accesso CPU e GPU e i pixel originali. Il [grafo v15](../graphics/renderer/checkpoint-d3d11-tessellation.patch) ricrea gli shader Hull e Domain dal bytecode iniziale e ripristina le associazioni agli stadi. I casi corrispondono ai rifiuti misurati nella main con il grafo v13.

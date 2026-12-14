@@ -1,0 +1,131 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 7e1ada1..ae1b17b 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -500,4 +500,42 @@ npt_d3d11_count_exports(struct npt_context *ctx)
+ }
+ 
++static bool
++npt_d3d11_has_export_record(const struct npt_d3d11_record *records, uint32_t count,
++                            uint64_t blob_id)
++{
++   for (uint32_t i = 0; i < count; i++) {
++      if (records[i].type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
++          records[i].primary == i + 1 && records[i].data.texture.share.blob_id == blob_id)
++         return true;
++   }
++   return false;
++}
++
++static void
++npt_d3d11_report_missing_exports(struct npt_context *ctx, const struct npt_d3d11_record *records,
++                                 uint32_t count)
++{
++   mtx_lock(&ctx->pending_blob_mutex);
++   hash_table_foreach(ctx->pending_blob_table, e) {
++      const struct npt_pending_blob *blob = e->data;
++      if (!npt_d3d11_has_export_record(records, count, blob->blob_id))
++         npt_log("D3D11 checkpoint pending blob %" PRIu64 " has no texture record, %" PRIu64 " bytes",
++                 blob->blob_id, blob->size);
++   }
++   mtx_unlock(&ctx->pending_blob_mutex);
++
++   mtx_lock(&ctx->resource_mutex);
++   hash_table_foreach(ctx->resource_table, e) {
++      const struct npt_resource *res = e->data;
++      if (res->checkpoint_export_blob &&
++          !npt_d3d11_has_export_record(records, count, res->checkpoint_export_blob)) {
++         npt_log("D3D11 checkpoint resource %u blob %" PRIu64
++                 " has no texture record, %zu bytes, cookie %" PRIu64,
++                 res->res_id, res->checkpoint_export_blob, res->size, res->checkpoint_texture_cookie);
++      }
++   }
++   mtx_unlock(&ctx->resource_mutex);
++}
++
+ static bool
+ npt_d3d11_capture_import(struct npt_context *ctx, void *texture, const struct npt_identity *identity,
+@@ -509,5 +547,5 @@ npt_d3d11_capture_import(struct npt_context *ctx, void *texture, const struct np
+    if (!desc.Width || !desc.Height || desc.MipLevels != 1 || desc.ArraySize != 1 ||
+        desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality || desc.CPUAccessFlags ||
+-       desc.Usage != D3D11_USAGE_DEFAULT || desc.MiscFlags != D3D11_RESOURCE_MISC_SHARED ||
++       desc.Usage != D3D11_USAGE_DEFAULT || !npt_shared_checkpoint_misc_valid(desc.MiscFlags) ||
+        !npt_texture_checkpoint_pixel_size(desc.Format) ||
+        (desc.BindFlags & ~(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)) ||
+@@ -933,4 +971,5 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+       if (exports != attached_exports) {
+          npt_log("D3D11 checkpoint captured %u of %u exports", exports, attached_exports);
++         npt_d3d11_report_missing_exports(ctx, records, count);
+          ok = false;
+       }
+@@ -1396,5 +1435,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+          if (!pixel_bytes)
+             goto done;
+-         if (r->data.texture.misc == D3D11_RESOURCE_MISC_SHARED) {
++         if (npt_shared_checkpoint_misc_valid(r->data.texture.misc)) {
+             if ((!!share->blob_id == !!r->data.texture.imported) ||
+                 r->data.texture.usage != D3D11_USAGE_DEFAULT || r->data.texture.cpu_access ||
+diff --git a/src/neptune/npt_resource.c b/src/neptune/npt_resource.c
+index 95edb78..b4498f6 100644
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -18,4 +18,5 @@
+ #include "npt_com.h"
+ #include "npt_context.h"
++#include "npt_shared.h"
+ #include "npt_hostmem.h"
+ #include "npt_library.h"
+@@ -675,5 +676,5 @@ npt_texture_checkpoint_usage(const D3D11_TEXTURE2D_DESC *desc, bool allow_shared
+    case D3D11_USAGE_DEFAULT:
+       return !desc->CPUAccessFlags &&
+-             (!desc->MiscFlags || (allow_shared && desc->MiscFlags == D3D11_RESOURCE_MISC_SHARED)) &&
++             (!desc->MiscFlags || (allow_shared && npt_shared_checkpoint_misc_valid(desc->MiscFlags))) &&
+              !(desc->BindFlags & ~(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE));
+    case D3D11_USAGE_IMMUTABLE:
+diff --git a/src/neptune/npt_shared.c b/src/neptune/npt_shared.c
+index e9c4de9..b78cc68 100644
+--- a/src/neptune/npt_shared.c
++++ b/src/neptune/npt_shared.c
+@@ -259,4 +259,13 @@ npt_shared_legacy_handle(void *texture, HANDLE *handle)
+ }
+ 
++bool
++npt_shared_checkpoint_misc_valid(uint32_t misc_flags)
++{
++   /* The Windows compositor also presents plain native SHM exports
++    * with this extra descriptor bit. Replay the original flags. */
++   return misc_flags == D3D11_RESOURCE_MISC_SHARED ||
++          misc_flags == (D3D11_RESOURCE_MISC_SHARED | UINT32_C(0x40000000));
++}
++
+ bool
+ npt_shared_checkpoint_describe(void *texture, struct npt_checkpoint_export *info)
+@@ -269,5 +278,5 @@ npt_shared_checkpoint_describe(void *texture, struct npt_checkpoint_export *info
+    if (!desc || desc->magic != NPT_DARWIN_SHARED_TEXTURE_MAGIC ||
+        desc->version != NPT_DARWIN_SHARED_HANDLE_VERSION || desc->fd < 0 ||
+-       desc->offset || desc->misc_flags != D3D11_RESOURCE_MISC_SHARED ||
++       desc->offset || !npt_shared_checkpoint_misc_valid(desc->misc_flags) ||
+        !desc->height || !desc->size || !desc->stride ||
+        desc->size / desc->height != desc->stride || desc->size % desc->height)
+diff --git a/src/neptune/npt_shared.h b/src/neptune/npt_shared.h
+index 3d73124..dbeb092 100644
+--- a/src/neptune/npt_shared.h
++++ b/src/neptune/npt_shared.h
+@@ -54,4 +54,6 @@ struct npt_checkpoint_export {
+ };
+ 
++bool npt_shared_checkpoint_misc_valid(uint32_t misc_flags);
++
+ bool
+ npt_shared_checkpoint_describe(void *texture, struct npt_checkpoint_export *desc);
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index f33a05a..e0ab697 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 15u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 16u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob

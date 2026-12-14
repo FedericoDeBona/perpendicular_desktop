@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — superfici condivise rimaste nel compositore.** La candidata v16 acquisisce il grafo DWM di 235 oggetti e rifiuta ancora due superfici condivise dopo il rilascio del produttore. La v17 conserva e riprende anche quelle superfici nella prova ARM, inclusi i pixel e la nuova copia. Prossimo passo, ciclo dal menu nell’app installata sulla VM principale. [Evidenze](VERIFICATION.md#14-dicembre--superfici-condivise-conservate-dopo-il-rilascio-del-produttore)
+
 **14 dicembre — texture e shader osservati nella main.** La prova mirata del grafo v15 riprende texture immutabili, texture di staging e gli shader Hull e Domain con gli slot originali. La candidata combina il nuovo grafo con QEMU v6. Il tentativo nella main è in corso. [Evidenze](VERIFICATION.md#14-dicembre--texture-immutabili-staging-e-shader-di-tassellazione)
 
 **14 dicembre — superfici VirGL2 riprese nella prova mirata.** La traccia nella main identifica il comando `PIPE_RESOURCE_SET_TYPE`. Il formato QEMU v6 conserva il tipo globale e le associazioni del contesto, poi esegue una nuova copia in QEMU e renderer nuovi. Nella prova precedente della main con grafo v13 restano texture immutabili o di staging e gli shader Hull e Domain. Verifica del nuovo formato QEMU nella main da fare. [Evidenze](VERIFICATION.md#14-dicembre--superfici-tipizzate-nel-contesto-di-copia-virgl2)

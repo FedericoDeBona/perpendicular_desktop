@@ -1,0 +1,10 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index ee35439..31ba30b 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -553,4 +553,5 @@ static int perp_virgl_write_context(QEMUFile *f, VirtIOGPU *g,
+     struct virgl_renderer_neptune_d3d11_checkpoint graph = {
+         .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
++        .scanout_resource_id = perp_virgl_scanout.resource_id,
+     };
+     void *data;
