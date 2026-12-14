@@ -1,0 +1,498 @@
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -264,6 +264,23 @@
+       render_state_restore_neptune_ring(ctx, &request->restore_neptune_ring.ring)
+          ? 0 : -EINVAL;
+    return render_socket_send_reply(&ctx->socket, &result, sizeof(result));
++}
++
++static bool
++render_context_dispatch_transfer_neptune_texture(
++   struct render_context *ctx, const union render_context_op_request *request,
++   UNUSED const int *fds, UNUSED int fd_count)
++{
++   const struct render_context_op_transfer_neptune_texture_request *req =
++      &request->transfer_neptune_texture;
++   struct render_context_op_transfer_neptune_texture_reply reply = {
++      .status = -EINVAL,
++      .texture = req->texture,
++   };
++   if (req->restore <= 1 &&
++       render_state_transfer_neptune_texture(ctx, req->restore, &reply.texture))
++      reply.status = 0;
++   return render_socket_send_reply(&ctx->socket, &reply, sizeof(reply));
+ }
+ 
+ static bool
+@@ -300,6 +317,7 @@
+       RENDER_CONTEXT_DISPATCH(SUBMIT_FENCE, submit_fence, 0),
+       RENDER_CONTEXT_DISPATCH(ATTACH_FENCE_SOCKET, attach_fence_socket, 1),
+       RENDER_CONTEXT_DISPATCH(RESTORE_NEPTUNE_RING, restore_neptune_ring, 0),
++      RENDER_CONTEXT_DISPATCH(TRANSFER_NEPTUNE_TEXTURE, transfer_neptune_texture, 0),
+ #undef RENDER_CONTEXT_DISPATCH
+    };
+ 
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -43,6 +43,7 @@
+    RENDER_CONTEXT_OP_ATTACH_FENCE_SOCKET,
+    RENDER_CONTEXT_OP_RESTORE_NEPTUNE_RING,
+ 
++   RENDER_CONTEXT_OP_TRANSFER_NEPTUNE_TEXTURE,
+    RENDER_CONTEXT_OP_COUNT,
+ };
+ 
+@@ -245,6 +246,17 @@
+    struct virgl_renderer_neptune_ring_state ring;
+ };
+ 
++struct render_context_op_transfer_neptune_texture_request {
++   struct render_context_op_header header;
++   uint32_t restore;
++   struct virgl_renderer_neptune_texture_state texture;
++};
++
++struct render_context_op_transfer_neptune_texture_reply {
++   int32_t status;
++   struct virgl_renderer_neptune_texture_state texture;
++};
++
+ union render_context_op_request {
+    struct render_context_op_header header;
+    struct render_context_op_nop_request nop;
+@@ -256,6 +268,7 @@
+    struct render_context_op_submit_fence_request submit_fence;
+    struct render_context_op_attach_fence_socket_request attach_fence_socket;
+    struct render_context_op_restore_neptune_ring_request restore_neptune_ring;
++   struct render_context_op_transfer_neptune_texture_request transfer_neptune_texture;
+ };
+ 
+ #ifdef __APPLE__
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -325,6 +325,24 @@
+ }
+ 
+ bool
++render_state_transfer_neptune_texture(
++   struct render_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *texture)
++{
++#ifdef ENABLE_NEPTUNE
++   if (ctx->backend != RENDER_BACKEND_NEPTUNE)
++      return false;
++
++   SCOPE_LOCK_RENDERER();
++   return npt_renderer_transfer_texture(ctx->ctx_id, restore, texture);
++#else
++   (void)ctx;
++   (void)restore;
++   (void)texture;
++   return false;
++#endif
++}
++
++bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+    struct render_context *ctx = render_state_lookup_context(ctx_id);
+--- a/server/render_state.h
++++ b/server/render_state.h
+@@ -26,6 +26,10 @@
+ bool
+ render_state_restore_neptune_ring(
+    struct render_context *ctx, const struct virgl_renderer_neptune_ring_state *ring);
++
++bool
++render_state_transfer_neptune_texture(
++   struct render_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+ bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -208,27 +208,36 @@
+ 
+ /* Caller holds object_mutex.  Records `id` as a registration of the
+  * object `unknown`; the first one becomes the primary. */
+-static void
++static bool
+ npt_identity_add_locked(struct npt_context *ctx, void *unknown, uint64_t id)
+ {
+    struct npt_identity *ident = npt_identity_find_locked(ctx, unknown);
+-   if (!ident) {
++   const bool fresh = !ident;
++   if (fresh) {
+       ident = calloc(1, sizeof(*ident));
+       if (!ident)
+-         return;
++         return false;
+       ident->unknown = unknown;
+       ident->primary_id = id;
+-      _mesa_hash_table_insert(ctx->identity_table, ident->unknown, ident);
+    }
+    if (ident->count == ident->cap) {
+       const uint32_t cap = ident->cap ? ident->cap * 2 : 4;
+       uint64_t *ids = realloc(ident->ids, cap * sizeof(*ids));
+-      if (!ids)
+-         return;
++      if (!ids) {
++         if (fresh)
++            free(ident);
++         return false;
++      }
+       ident->ids = ids;
+       ident->cap = cap;
+    }
++   if (fresh && !_mesa_hash_table_insert(ctx->identity_table, ident->unknown, ident)) {
++      free(ident->ids);
++      free(ident);
++      return false;
++   }
+    ident->ids[ident->count++] = id;
++   return true;
+ }
+ 
+ /* Caller holds object_mutex.  Forgets `id` as a registration of its
+@@ -353,8 +362,13 @@
+    e->regs = 1;
+ 
+    /* Key points into e->id so the hash key stays valid for e's lifetime. */
+-   _mesa_hash_table_insert(ctx->object_table, &e->id, e);
+-   npt_identity_add_locked(ctx, identity, id);
++   struct hash_entry *entry = _mesa_hash_table_insert(ctx->object_table, &e->id, e);
++   if (!entry || !npt_identity_add_locked(ctx, identity, id)) {
++      if (entry)
++         _mesa_hash_table_remove(ctx->object_table, entry);
++      free(e);
++      return NULL;
++   }
+    if (ctx->object_waiters)
+       cnd_broadcast(&ctx->object_cond);
+    return e;
+@@ -378,6 +392,21 @@
+    else
+       npt_object_insert_locked(ctx, id, obj, identity, type);
+    mtx_unlock(&ctx->object_mutex);
++}
++
++bool
++npt_context_restore_object(struct npt_context *ctx, uint64_t id, void *obj,
++                           npt_object_type type)
++{
++   if (!id || !obj || !type)
++      return false;
++
++   void *identity = npt_object_identity_of(obj);
++   mtx_lock(&ctx->object_mutex);
++   const bool restored = !_mesa_hash_table_search(ctx->object_table, &id) &&
++                         npt_object_insert_locked(ctx, id, obj, identity, type);
++   mtx_unlock(&ctx->object_mutex);
++   return restored;
+ }
+ 
+ /* Caller holds object_mutex.  The id already registered for `ident`'s
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -414,6 +414,15 @@
+                             void *obj,
+                             npt_object_type type);
+ 
++/* Register one owned reference only if the checkpoint id is unused. */
++bool
++npt_context_restore_object(struct npt_context *ctx, uint64_t id, void *obj,
++                           npt_object_type type);
++
++bool
++npt_resource_transfer_texture(
++   struct npt_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *texture);
++
+ struct npt_wire_object_ref;
+ 
+ /* Register the object a canonical method returned (a getter or
+--- a/src/neptune/npt_renderer.c
++++ b/src/neptune/npt_renderer.c
+@@ -245,6 +245,14 @@
+ }
+ 
+ bool
++npt_renderer_transfer_texture(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture)
++{
++   struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
++   return ctx && npt_resource_transfer_texture(ctx, restore, texture);
++}
++
++bool
+ npt_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+    struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
+--- a/src/neptune/npt_renderer.h
++++ b/src/neptune/npt_renderer.h
+@@ -58,6 +58,10 @@
+    uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring);
+ 
+ bool
++npt_renderer_transfer_texture(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
++
++bool
+ npt_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+ 
+ bool
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -648,3 +648,146 @@
+    npt_context_unpin_resource(ctx, shmem_res);
+    return hr;
+ }
++
++/* These commands run on the host control socket. The caller cannot use this
++ * path while a ring worker might be calling the same immediate context. */
++#define NPT_TEXTURE_METHOD(object, method) \
++   NPT_COM_VTBL_FUNC(PFN_ ## method, npt_com_vtable(object), NPT_VTBL_ ## method)
++
++static bool
++npt_texture_checkpoint_size(const D3D11_TEXTURE2D_DESC *desc, uint64_t capacity)
++{
++   if (desc->Format != DXGI_FORMAT_B8G8R8A8_UNORM &&
++       desc->Format != DXGI_FORMAT_R8G8B8A8_UNORM)
++      return false;
++
++   const unsigned bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++   return desc->Width && desc->Width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
++          desc->Height && desc->Height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
++          desc->MipLevels == 1 && desc->ArraySize == 1 &&
++          desc->SampleDesc.Count == 1 && desc->SampleDesc.Quality == 0 &&
++          desc->Usage == D3D11_USAGE_DEFAULT && !desc->CPUAccessFlags &&
++          !desc->MiscFlags && !(desc->BindFlags & ~bind) &&
++          (uint64_t)desc->Width * desc->Height * 4 <= capacity;
++}
++
++static bool
++npt_texture_checkpoint_read(
++   struct npt_context *ctx, ID3D11Device *device, struct npt_resource *blob,
++   struct virgl_renderer_neptune_texture_state *state)
++{
++   ID3D11Texture2D *texture = npt_context_lookup_object(
++      ctx, NULL, state->texture_id, NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
++   if (!texture)
++      return false;
++   ID3D11Device *owner = NULL;
++   NPT_TEXTURE_METHOD(texture, ID3D11DeviceChild_GetDevice)(texture, &owner);
++   if (!owner)
++      return false;
++   const bool same_device = owner == device;
++   npt_com_release(owner);
++   if (!same_device)
++      return false;
++
++   D3D11_TEXTURE2D_DESC desc;
++   NPT_TEXTURE_METHOD(texture, ID3D11Texture2D_GetDesc)(texture, &desc);
++   if (!npt_texture_checkpoint_size(&desc, blob->size))
++      return false;
++
++   const uint32_t row_bytes = desc.Width * 4;
++   const uint32_t bind_flags = desc.BindFlags;
++   desc.Usage = D3D11_USAGE_STAGING;
++   desc.BindFlags = 0;
++   desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++
++   ID3D11DeviceContext *immediate = NULL;
++   NPT_TEXTURE_METHOD(device, ID3D11Device_GetImmediateContext)(device, &immediate);
++   if (!immediate)
++      return false;
++
++   bool ok = false;
++   ID3D11Texture2D *staging = NULL;
++   if (!NPT_FAILED(NPT_TEXTURE_METHOD(device, ID3D11Device_CreateTexture2D)(
++          device, &desc, NULL, &staging)) && staging) {
++      NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_CopyResource)(
++         immediate, (ID3D11Resource *)staging, (ID3D11Resource *)texture);
++      NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Flush)(immediate);
++      D3D11_MAPPED_SUBRESOURCE mapped = {0};
++      if (!NPT_FAILED(NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Map)(
++             immediate, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped))) {
++         if (mapped.pData && mapped.RowPitch >= row_bytes) {
++            for (uint32_t row = 0; row < desc.Height; ++row)
++               memcpy((uint8_t *)blob->u.data + (size_t)row * row_bytes,
++                      (const uint8_t *)mapped.pData + (size_t)row * mapped.RowPitch,
++                      row_bytes);
++            state->width = desc.Width;
++            state->height = desc.Height;
++            state->format = desc.Format;
++            state->bind_flags = bind_flags;
++            ok = true;
++         }
++         NPT_TEXTURE_METHOD(immediate, ID3D11DeviceContext_Unmap)(
++            immediate, (ID3D11Resource *)staging, 0);
++      }
++      npt_com_release(staging);
++   }
++   npt_com_release(immediate);
++   return ok;
++}
++
++static bool
++npt_texture_checkpoint_restore(
++   struct npt_context *ctx, ID3D11Device *device, struct npt_resource *blob,
++   const struct virgl_renderer_neptune_texture_state *state)
++{
++   const D3D11_TEXTURE2D_DESC desc = {
++      .Width = state->width, .Height = state->height, .MipLevels = 1, .ArraySize = 1,
++      .Format = state->format, .SampleDesc = { .Count = 1 },
++      .Usage = D3D11_USAGE_DEFAULT, .BindFlags = state->bind_flags,
++   };
++   if (!npt_texture_checkpoint_size(&desc, blob->size))
++      return false;
++
++   const D3D11_SUBRESOURCE_DATA data = {
++      .pSysMem = blob->u.data, .SysMemPitch = desc.Width * 4,
++   };
++   ID3D11Texture2D *texture = NULL;
++   if (NPT_FAILED(NPT_TEXTURE_METHOD(device, ID3D11Device_CreateTexture2D)(
++          device, &desc, &data, &texture)) || !texture)
++      return false;
++
++   if (npt_context_restore_object(ctx, state->texture_id, texture, NPT_OBJECT_TYPE_ID3D11TEXTURE2D))
++      return true;
++
++   npt_com_release(texture);
++   return false;
++}
++
++bool
++npt_resource_transfer_texture(
++   struct npt_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *state)
++{
++   if (state->version != VIRGL_RENDERER_NEPTUNE_TEXTURE_STATE_VERSION ||
++       !state->texture_id || !state->device_id || ctx->cs_fatal_error)
++      return false;
++
++   mtx_lock(&ctx->ring_mutex);
++   const bool no_workers = list_is_empty(&ctx->rings);
++   mtx_unlock(&ctx->ring_mutex);
++   if (!no_workers)
++      return false;
++
++   ID3D11Device *device = npt_context_lookup_object(
++      ctx, NULL, state->device_id, NPT_OBJECT_TYPE_ID3D11DEVICE);
++   if (!device)
++      return false;
++
++   struct npt_resource *blob = npt_context_pin_shm_resource(ctx, state->transfer_resource_id);
++   if (!blob)
++      return false;
++
++   const bool ok = restore ? npt_texture_checkpoint_restore(ctx, device, blob, state)
++                           : npt_texture_checkpoint_read(ctx, device, blob, state);
++   npt_context_unpin_resource(ctx, blob);
++   return ok;
++}
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -420,6 +420,25 @@
+       return -EIO;
+ 
+    return result;
++}
++
++int
++proxy_context_transfer_neptune_texture(
++   struct virgl_context *base, bool restore, struct virgl_renderer_neptune_texture_state *texture)
++{
++   struct proxy_context *ctx = (struct proxy_context *)base;
++   const struct render_context_op_transfer_neptune_texture_request req = {
++      .header.op = RENDER_CONTEXT_OP_TRANSFER_NEPTUNE_TEXTURE,
++      .restore = restore,
++      .texture = *texture,
++   };
++   struct render_context_op_transfer_neptune_texture_reply reply;
++   if (!proxy_socket_send_request(&ctx->socket, &req, sizeof(req)) ||
++       !proxy_socket_receive_reply(&ctx->socket, &reply, sizeof(reply)))
++      return -EIO;
++   if (!reply.status)
++      *texture = reply.texture;
++   return reply.status;
+ }
+ 
+ static bool
+--- a/src/proxy/proxy_renderer.h
++++ b/src/proxy/proxy_renderer.h
+@@ -13,6 +13,7 @@
+ 
+ struct iovec;
+ struct virgl_context;
++struct virgl_renderer_neptune_texture_state;
+ struct virgl_renderer_neptune_ring_state;
+ 
+ struct proxy_renderer_cbs {
+@@ -42,6 +43,10 @@
+ int
+ proxy_context_restore_neptune_ring(
+    struct virgl_context *base, const struct virgl_renderer_neptune_ring_state *ring);
++
++int
++proxy_context_transfer_neptune_texture(
++   struct virgl_context *base, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+ #else /* ENABLE_RENDER_SERVER */
+ 
+--- a/src/virgl_context.c
++++ b/src/virgl_context.c
+@@ -58,6 +58,27 @@
+ #else
+    (void)ctx_id;
+    (void)ring;
++   return -ENOTSUP;
++#endif
++}
++
++int virgl_renderer_neptune_transfer_texture(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture)
++{
++#ifdef ENABLE_RENDER_SERVER
++   if (!virgl_context_table || !texture ||
++       texture->version != VIRGL_RENDERER_NEPTUNE_TEXTURE_STATE_VERSION)
++      return -EINVAL;
++
++   struct virgl_context *ctx = virgl_context_lookup(ctx_id);
++   if (!ctx || ctx->capset_id != VIRTGPU_DRM_CAPSET_NEPTUNE)
++      return -EINVAL;
++
++   return proxy_context_transfer_neptune_texture(ctx, restore, texture);
++#else
++   (void)ctx_id;
++   (void)restore;
++   (void)texture;
+    return -ENOTSUP;
+ #endif
+ }
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -318,6 +318,26 @@
+ virgl_renderer_neptune_restore_drained_ring(
+    uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring);
+ 
++#define VIRGL_RENDERER_NEPTUNE_TEXTURE_STATE_VERSION 1u
++
++/* An unshared, single-subresource D3D11 texture. The host supplies a
++ * SHM blob for packed texels. The worker fills the descriptor on capture
++ * and binds the reconstructed texture to texture_id on restore. */
++struct virgl_renderer_neptune_texture_state {
++   uint64_t device_id;
++   uint64_t texture_id;
++   uint32_t version;
++   uint32_t transfer_resource_id;
++   uint32_t width;
++   uint32_t height;
++   uint32_t format;
++   uint32_t bind_flags;
++};
++
++VIRGL_EXPORT int
++virgl_renderer_neptune_transfer_texture(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
++
+ /* Submit a command buffer for execution.  ctx_id is the context ID.
+  * ndw is the length of the buffer in 4-byte words.
+  *

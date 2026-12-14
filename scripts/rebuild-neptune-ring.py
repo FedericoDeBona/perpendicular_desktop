@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and exercise an isolated Neptune drained-ring restore candidate."""
+"""Build and exercise Neptune ring and D3D11 texture restore in isolation."""
 
 import argparse
 import json
@@ -16,7 +16,10 @@ RENDERER = REPO / 'graphics/renderer'
 LIBRARY = 'src/libvirglrenderer.1.dylib'
 SERVER = 'server/virgl_render_server'
 ARCHIVE = 'src/libvirgl.a'
-RESTORE_SYMBOL = '_virgl_renderer_neptune_restore_drained_ring'
+CHECKPOINT_SYMBOLS = {
+    '_virgl_renderer_neptune_restore_drained_ring',
+    '_virgl_renderer_neptune_transfer_texture',
+}
 
 
 def main():
@@ -48,11 +51,12 @@ def main():
 
     out.mkdir(mode=0o700)
 
-    def run(command, cwd=build, env=None):
+    def run(command, cwd=build, env=None, timeout=None):
         command = list(map(str, command))
         with (out / 'build.log').open('ab') as log:
             log.write((shlex.join(command) + '\n').encode())
-            result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=log)
+            result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                    stderr=log, timeout=timeout)
             log.write(result.stdout)
         if result.returncode:
             raise RuntimeError(f'{command[0]} failed. See {out / "build.log"}')
@@ -80,10 +84,12 @@ def main():
         if sections(baseline) != sections(native / member):
             raise ValueError('Baseline code and data differ: ' + member)
 
-    patch = RENDERER / 'restore-drained-ring.patch'
+    patches = [RENDERER / name for name in ('restore-drained-ring.patch',
+                                             'restore-d3d11-texture.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
-    run(['patch', '-p1', '--forward', '--batch', '-i', patch], cwd=tree)
+    for patch in patches:
+        run(['patch', '-p1', '--forward', '--batch', '-i', patch], cwd=tree)
     layout = tree / 'src/perp-sync/wire1-layout.h'
     text = layout.read_text()
     include = next(line for line in text.splitlines() if line.endswith('/dxmt_native.h>'))
@@ -142,9 +148,9 @@ def main():
     for binary in (lib, server):
         run(['codesign', '--force', '--sign', '-', '--timestamp=none', binary])
         run(['codesign', '--verify', '--strict', binary])
-    if not any(line.split()[-1] == RESTORE_SYMBOL
-               for line in run(['nm', '-gU', lib]).splitlines() if line.split()):
-        raise ValueError('Candidate does not expose host-only Neptune ring restore')
+    symbols = {line.split()[-1] for line in run(['nm', '-gU', lib]).splitlines() if line.split()}
+    if not CHECKPOINT_SYMBOLS <= symbols:
+        raise ValueError('Candidate does not expose the host-only Neptune checkpoint APIs')
 
     probe = out / 'check-restore-drained-ring'
     obj = out / 'check-restore-drained-ring.o'
@@ -155,12 +161,14 @@ def main():
                    'NPT_DXGI_LIBRARY_PATH': str(native / 'lib/libdxmt-native.dylib')}
     image = out / 'ring.state'
     for mode in ('save', 'restore'):
-        print(run([probe, mode, image], env=environment).strip())
+        print(run([probe, mode, image], env=environment, timeout=30).strip())
     (out / 'receipt.json').write_text(json.dumps({
         'base': {member: digest(native / member) for member in
                  ('lib/libvirglrenderer.1.dylib', 'bin/virgl_render_server')},
         'library': digest(lib), 'server': digest(server),
-        'patch': digest(patch), 'ring_state_version': pins['ring_state_version'],
+        'patches': {patch.name: digest(patch) for patch in patches},
+        'ring_state_version': pins['ring_state_version'],
+        'texture_state_version': pins['texture_state_version'],
     }, indent=2) + '\n')
     print(candidate)
 

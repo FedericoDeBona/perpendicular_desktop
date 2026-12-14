@@ -5,8 +5,11 @@
     "server/render_protocol.h": "e6c721d1ebd361e65f751fc2e13f043ca08e8b80f934ae6d6720f0de061db92f",
     "server/render_state.c": "480ffd95544bd799a18f8f8c259c2ccd9fb3e1dbb3f8b519fb69e8659695463e",
     "server/render_state.h": "03fafaa0b08e3c68df8a7289cb10e22637a6cb2742acc8d1f68cc4f6bf7e611f",
+    "src/neptune/npt_context.c": "95de3066325babce55b7dd6d1f1ce25b66e2d0671c567c317416e068561e2a04",
+    "src/neptune/npt_context.h": "e25369200455b71c8785deeb52bbd5c5f3e1b9200dbaf5d0dac7f13d4bca7bc9",
     "src/neptune/npt_renderer.c": "a33e6d8eff12b184361d5d75aa8ff1674a7c69f2859170a116f1d93b4aca9867",
     "src/neptune/npt_renderer.h": "7705d923d1e6010e2afdb06a63fa46e506e73c0f50dbb62ddd85563e3d26d688",
+    "src/neptune/npt_resource.c": "545c659d1bb5056c45122010b94e7bc9474d09c335e25c0aa50e2da31a1744ab",
     "src/neptune/npt_ring.c": "0324b81c3edd34ac49d61afa89cfda43649c42f9bbd68534b072c1057dcecace",
     "src/neptune/npt_ring.h": "7489b8d0f501a8ea1c8d76eabc7dbe9017d504af75a54249c6fbb496d6c38ef3",
     "src/perp-sync/wire1-layout.h": "e4287fdb28e9fe6dc64976e98ca70faec87d14b633dd2ca5b1de3e11605eb10f",
@@ -15,5 +18,6 @@
     "src/virgl_context.c": "1efec3d14fb8ec5dab7d1c819d844758b95d21c2cf5287cc51d7313d962c8bff",
     "src/virglrenderer.h": "506ffc8478324d09d441526b4c679a8ef7ba01e8b3a9b72a0cda822af27217cb"
   },
-  "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422"
+  "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422",
+  "texture_state_version": 1
 }

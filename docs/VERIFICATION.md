@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Identità e contenuto D3D11 nel renderer ripreso
+
+- **Base M4.** Il builder ha rilinkato e confrontato le sezioni della .114 installata per `libvirglrenderer` e server. Usa la stessa libreria DXMT verificata nella prova precedente. Nessun avvio di Windows. Le patch di [ripristino](../graphics/renderer/restore-d3d11-texture.patch) e del ring sono applicate in una copia, con pin sorgente e gate sui due simboli lato host.
+- **PASS, texture e ring nello stesso ciclo.** Il primo worker crea, con i comandi Wire2, il dispositivo, il contesto immediato e la texture 2D di ID 37. Scrive un pattern di 48 byte sulla texture e il nuovo comando host lo legge via staging in un blob SHM. Il ring esegue `WAIT_VQ_SEQNO(93)` e avanza da 0 a 40. Nel secondo processo la stessa sequenza Wire2 ricrea soltanto dispositivo e contesto. L'operazione host ricostruisce la texture sotto ID 37 e restituisce lo stesso pattern riletto dal backend. Il ring riprende a 40 ed esegue un aggiornamento Wire2 sullo stesso ID, avanzando fino a 208. La lettura successiva conferma tutti i 48 byte nuovi. Il runner intercetta anche un descrittore invalido, l'ID duplicato e la richiesta di lettura con un ring attivo.
+- **Limite.** La candidata trasferisce una texture D3D11 non condivisa a un solo subresource, con contesti senza ring durante il trasferimento. Nel test, la lettura finale avviene dopo il normale `DESTROY_RING` inviato dal driver di prova. Il formato di stato contiene i riferimenti e i byte di quella texture. Restano da acquisire in modo coerente la definizione dei ring mentre il guest è fermo, gli oggetti D3D collegati e la presentazione. Il prossimo caso unisce l'acquisizione host del ring esistente con la cattura della texture durante la stessa sospensione. La VM principale conserva il renderer ordinario.
+
 ## 14 dicembre — Ripristino del cursore Neptune in un nuovo worker
 
 - **Base M4.** La coppia canonica `eb41e535…`/`ccdd0fbf…` è la stessa dell'audit e del fallimento documentati oggi. Il build di ottobre è stato rilinkato e confrontato contro le sezioni Mach-O dei due eseguibili installati prima di applicare la modifica. La main era spenta e le prove si sono svolte in processi separati.
