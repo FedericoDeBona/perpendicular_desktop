@@ -154,7 +154,8 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
     scanout_patch = REPO / 'memory/qemu/neptune-shared-scanout.patch'
     aliases_patch = REPO / 'memory/qemu/neptune-shared-aliases.patch'
     granule_patch = REPO / 'memory/qemu/neptune-hvf-ipa-granule.patch'
-    for delta in (patch, scanout_patch, aliases_patch, granule_patch):
+    detached_patch = REPO / 'memory/qemu/neptune-detached-exports.patch'
+    for delta in (patch, scanout_patch, aliases_patch, granule_patch, detached_patch):
         run(['patch', '--batch', '--forward', '-p1', '-i', delta], cwd=staged)
     options = ['-I' + str(d) for d in (header_dir, generated, args.epoxy_include.resolve(strict=True),
                                        args.egl_include.resolve(strict=True))]
@@ -163,6 +164,7 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
         compile_object(run, commands, link, source / name, staged / name, options)
     return {**pins, 'patchSHA': digest(patch), 'scanoutPatchSHA': digest(scanout_patch),
             'aliasesPatchSHA': digest(aliases_patch), 'granulePatchSHA': digest(granule_patch),
+            'detachedExportsPatchSHA': digest(detached_patch),
             'rendererLibrary': receipt['library'],
             'rendererServer': receipt['server']}
 

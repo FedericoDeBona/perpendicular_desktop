@@ -1,0 +1,205 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index bb8b389..8498dc6 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -121,5 +121,9 @@ static bool perp_virgl_supported_blob(struct virtio_gpu_virgl_resource *res)
+ {
+     uint64_t size = res->base.blob_size;
+-    return res->perp_shm_context && perp_virgl_find_context(res->perp_shm_context) &&
++    /* The global SHM blob survives CTX_DETACH even when its creator has
++     * dropped its attachment. Remaining worker aliases import that FD. */
++    bool detached_export = res->perp_export_blob && res->perp_owner_detached &&
++        !res->perp_backing_changed && !res->perp_shm_context;
++    return (detached_export || perp_virgl_find_context(res->perp_shm_context)) &&
+         size && size <= PERP_MAX_BLOB_SIZE && !res->base.iov_cnt &&
+         !res->unref_cmd && !res->map_blocked && (!res->perp_export_blob || !res->mr) &&
+@@ -445,5 +449,6 @@ static bool perp_virgl_scanout_valid(VirtIOGPU *g, struct virtio_gpu_set_scanout
+     const struct virtio_gpu_rect *r = &ss->r;
+     return ss->scanout_id == 0 && g->parent_obj.conf.max_outputs == 1 &&
+-        res && res->perp_export_blob && perp_virgl_supported_blob(res) &&
++        res && res->perp_export_blob && !res->perp_owner_detached &&
++        perp_virgl_supported_blob(res) &&
+         !perp_live_checkpoint_is_tainted(ss->resource_id) &&
+         r->width >= 16 && r->height >= 16 &&
+@@ -457,4 +462,31 @@ static bool perp_virgl_scanout_valid(VirtIOGPU *g, struct virtio_gpu_set_scanout
+ }
+ 
++static int perp_virgl_write_detached_export(QEMUFile *f, uint32_t id, uint64_t size)
++{
++    uint32_t type;
++    int fd;
++    struct stat status;
++    size_t capacity = ROUND_UP(size, qemu_real_host_page_size());
++    int ret = virgl_renderer_resource_export_blob(id, &type, &fd);
++
++    if (ret) {
++        return ret;
++    }
++    if (type != VIRGL_RENDERER_BLOB_FD_TYPE_SHM || fstat(fd, &status) ||
++        status.st_size != capacity) {
++        close(fd);
++        return -EINVAL;
++    }
++    void *data = mmap(NULL, capacity, PROT_READ, MAP_SHARED, fd, 0);
++    ret = data == MAP_FAILED ? -errno : 0;
++    close(fd);
++    if (ret) {
++        return ret;
++    }
++    qemu_put_buffer(f, data, capacity);
++    munmap(data, capacity);
++    return qemu_file_get_error(f);
++}
++
+ static int perp_virgl_write_exports(QEMUFile *f, VirtIOGPU *g)
+ {
+@@ -478,9 +510,42 @@ static int perp_virgl_write_exports(QEMUFile *f, VirtIOGPU *g)
+         qemu_put_be64(f, res->perp_export_blob);
+         qemu_put_be64(f, base->blob_size);
+-        qemu_put_byte(f, perp_live_checkpoint_is_tainted(base->resource_id));
++        qemu_put_byte(f, res->perp_owner_detached ||
++                         perp_live_checkpoint_is_tainted(base->resource_id));
++        if (res->perp_owner_detached) {
++            int ret = perp_virgl_write_detached_export(f, base->resource_id, base->blob_size);
++            if (ret) {
++                error_report("Neptune checkpoint could not read detached export %" PRIu32
++                             ": %d", base->resource_id, ret);
++                return ret;
++            }
++        }
+     }
+     return qemu_file_get_error(f);
+ }
+ 
++static int perp_virgl_read_detached_export(QEMUFile *f, uint32_t id, uint64_t size)
++{
++    struct virgl_renderer_resource_import_blob_args args = {
++        .res_handle = id,
++        .blob_mem = VIRTIO_GPU_BLOB_MEM_HOST3D,
++        .fd_type = VIRGL_RENDERER_BLOB_FD_TYPE_SHM,
++        .size = size,
++    };
++    /* DXMT validates and maps the producer's rounded SHM extent. */
++    size_t capacity = ROUND_UP(size, qemu_real_host_page_size());
++    void *data = qemu_memfd_alloc("neptune-detached-export", capacity, 0, &args.fd, NULL);
++    if (!data) {
++        return -ENOMEM;
++    }
++    bool complete = qemu_get_buffer(f, data, capacity) == capacity;
++    munmap(data, capacity);
++    if (!complete) {
++        close(args.fd);
++        return -EIO;
++    }
++    /* With validated arguments, VirGL takes the FD even on allocation failure. */
++    return virgl_renderer_resource_import_blob(&args);
++}
++
+ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+ {
+@@ -497,18 +562,22 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+     args.size = qemu_get_be64(f);
+     unsigned tainted = qemu_get_byte(f);
++    uint64_t bytes = args.ctx_id || args.size > PERP_MAX_BLOB_SIZE ? args.size :
++        ROUND_UP(args.size, qemu_real_host_page_size());
+ 
+     if (tainted > 1 || !args.res_handle || virtio_gpu_find_resource(g, args.res_handle) ||
+-        !perp_virgl_find_context(args.ctx_id) || !args.blob_id || !args.size ||
+-        args.size > PERP_MAX_BLOB_SIZE || args.size > PERP_MAX_BLOB_TOTAL - *total ||
++        (args.ctx_id ? !perp_virgl_find_context(args.ctx_id) : !tainted) ||
++        !args.blob_id || !args.size ||
++        args.size > PERP_MAX_BLOB_SIZE || bytes > PERP_MAX_BLOB_TOTAL - *total ||
+         !perp_virgl_export_flags_valid(args.blob_flags) || qemu_file_get_error(f)) {
+         return -EINVAL;
+     }
+ 
+-    ret = virgl_renderer_resource_create_blob(&args);
++    ret = args.ctx_id ? virgl_renderer_resource_create_blob(&args) :
++        perp_virgl_read_detached_export(f, args.res_handle, args.size);
+     if (ret) {
+         return ret;
+     }
+     ret = virgl_renderer_resource_get_info(args.res_handle, &info);
+-    if (!ret && tainted && !perp_live_checkpoint_restore_taint(args.res_handle)) {
++    if (!ret && tainted && args.ctx_id && !perp_live_checkpoint_restore_taint(args.res_handle)) {
+         ret = -EINVAL;
+     }
+@@ -521,9 +590,14 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+     res->base.blob_size = args.size;
+     res->base.dmabuf_fd = info.fd;
++    res->perp_create_context = args.ctx_id;
++    res->perp_create_mem = args.blob_mem;
++    res->perp_create_flags = args.blob_flags;
++    res->perp_create_blob = args.blob_id;
++    res->perp_owner_detached = !args.ctx_id;
+     res->perp_shm_context = args.ctx_id;
+     res->perp_export_flags = args.blob_flags;
+     res->perp_export_blob = args.blob_id;
+     QTAILQ_INSERT_TAIL(&g->reslist, &res->base, next);
+-    *total += args.size;
++    *total += bytes;
+     return 0;
+ }
+@@ -614,5 +688,4 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+         uint64_t mapped = res->mr ? res->mr->addr : 0;
+         if (!perp_virgl_supported_blob(res) ||
+-            ++nr_blobs > PERP_MAX_BLOBS || base->blob_size > PERP_MAX_BLOB_TOTAL - total ||
+             (res->mr && !perp_virgl_blob_range_valid(g, mapped, base->blob_size))) {
+             error_report("Neptune checkpoint cannot preserve GPU resource %" PRIu32
+@@ -629,5 +702,13 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+             return -ENOTSUP;
+         }
+-        total += base->blob_size;
++        uint64_t bytes = res->perp_owner_detached ?
++            ROUND_UP(base->blob_size, qemu_real_host_page_size()) : base->blob_size;
++        if (++nr_blobs > PERP_MAX_BLOBS || bytes > PERP_MAX_BLOB_TOTAL - total) {
++            error_report("Neptune checkpoint resource limit at resource %" PRIu32
++                         " (count=%u, previous bytes=%" PRIu64 ", bytes=%" PRIu64 ")",
++                         base->resource_id, nr_blobs, total, bytes);
++            return -E2BIG;
++        }
++        total += bytes;
+     }
+ 
+diff --git a/hw/display/virtio-gpu-gl.c b/hw/display/virtio-gpu-gl.c
+index 419609b..ea8e602 100644
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -172,6 +172,6 @@ void perp_virgl_clear_contexts(void);
+ static const VMStateDescription vmstate_perp_neptune = {
+     .name = "virtio-gpu/neptune",
+-    .version_id = 3,
+-    .minimum_version_id = 3,
++    .version_id = 4,
++    .minimum_version_id = 4,
+     .fields = (const VMStateField[]) {
+         VMSTATE_VIRTIO_DEVICE,
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index 25dcaaa..3bde7b0 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -17,4 +17,6 @@
+ #include "qemu/error-report.h"
+ #include "qemu/iov.h"
++#include "qemu/memfd.h"
++#include <sys/mman.h>
+ #include "trace.h"
+ #include "hw/virtio/virtio.h"
+@@ -648,6 +650,15 @@ static void virgl_cmd_context_destroy(VirtIOGPU *g,
+ 
+     virgl_renderer_context_destroy(cd.hdr.ctx_id);
+-    if (perp_virgl_contexts) {
+-        g_hash_table_remove(perp_virgl_contexts, GUINT_TO_POINTER(cd.hdr.ctx_id));
++    if (perp_virgl_contexts &&
++        g_hash_table_remove(perp_virgl_contexts, GUINT_TO_POINTER(cd.hdr.ctx_id))) {
++        struct virtio_gpu_simple_resource *base;
++        QTAILQ_FOREACH(base, &g->reslist, next) {
++            struct virtio_gpu_virgl_resource *res =
++                container_of(base, struct virtio_gpu_virgl_resource, base);
++            if (res->perp_shm_context == cd.hdr.ctx_id) {
++                res->perp_shm_context = 0;
++                res->perp_owner_detached = true;
++            }
++        }
+     }
+ }

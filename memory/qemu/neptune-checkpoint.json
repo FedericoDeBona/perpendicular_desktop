@@ -1,5 +1,5 @@
 {
-  "stateVersion": 3,
+  "stateVersion": 4,
   "stateName": "virtio-gpu/neptune",
   "environment": "PERP_NEPTUNE_VMSTATE",
   "rendererGraphVersion": 4,

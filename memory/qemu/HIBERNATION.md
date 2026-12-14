@@ -125,6 +125,16 @@ nativo. Il desktop Windows raggiunge il controllo degli export staccati
 dal contesto creatore.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--checkpoint-di-windows-accelerato-e-granularità-hvf)
 
+La [patch degli export staccati](neptune-detached-exports.patch) porta
+VMState alla versione 4. Se il creatore stacca un export HOST3D o termina
+il suo contesto, QEMU salva il backing SHM globale dopo il completamento
+del lavoro GPU.
+Ripristina l'intera estensione arrotondata alla pagina host richiesta da
+DXMT, riaggancia i contesti consumatori e conserva l'esclusione dallo
+scanout nativo. Il grafo D3D11 conserva gli alias per cui il worker ha
+ancora un attachment valido.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--checkpoint-degli-export-staccati-dal-creatore)
+
 Al comando di build aggiungi `--neptune-renderer` con l'output della
 [ricetta del renderer](../../graphics/renderer/README.md#ricostruzione-e-verifica)
 qualificata con la prova draw, `--virgl-generated-include` con la directory
