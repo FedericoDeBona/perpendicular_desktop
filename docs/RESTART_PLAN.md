@@ -1,5 +1,7 @@
 # Piano di lavoro — desktop Windows su Mac
 
+**14 dicembre — requisito corrente per Esci e ⌘Q.** Salvare e ripristinare lo stato lato QEMU come fa UTM sui profili compatibili. La VM principale conserva il profilo accelerato e la X mantiene il comportamento della sola finestra. Le prove S4 restano nel diario. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
+
 **2 dicembre, chiarimento dell'utente — sospensione persistente.** Il pulsante rosso chiude la vista e lascia Windows in esecuzione come prima. L'uscita completa deve salvare lo stato su disco, terminare Perpendicular e QEMU e riprendere la stessa sessione all'apertura successiva. La pausa in RAM .113 è superata come comportamento di chiusura. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 
 **2 dicembre — ripresa della sessione Windows.** La prima modalità utile conserva la VM in RAM. La chiusura della finestra e ⌘Q mettono in pausa Windows, la riapertura riprende la sessione, il comando Spegni Windows richiede l'arresto ordinario. La persistenza su disco rimane da qualificare con l'accelerazione grafica, la memoria dinamica e l'hardware installato. Le prove di questa ripresa usano la VM principale su indicazione dell'utente. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)

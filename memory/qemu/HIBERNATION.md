@@ -1,8 +1,62 @@
-# Ibernazione Windows: candidata, non disponibile nel prodotto
+# Sospensione persistente della macchina virtuale
 
-Requisito TODO-025: uscire da Perpendicular deve salvare la sessione sul disco,
-rilasciare le risorse della VM e riprenderla alla riapertura. La semplice pausa
-in RAM non soddisfa questo percorso. Conservare un comando di spegnimento completo.
+Con Esci e ⌘Q, Perpendicular deve salvare su disco lo stato di QEMU, terminare
+la VM e riaprire la stessa sessione. La X chiude solo la finestra. Il menu
+mantiene anche lo spegnimento esplicito di Windows. Le prove correnti e il
+criterio nella main sono in [TODO-025](../../docs/TODO.md#todo-025--ibernazione-e-ripresa-della-vm).
+
+## Snapshot lato host
+
+UTM 4.7.5 carica lo snapshot prima di riprendere le CPU ed esclude il
+salvataggio con GPU `-gl` o NVMe emulato. Nel runtime M4 di Perpendicular,
+`query-migrate` elenca anche il recupero delle pagine balloon HVF e la
+sostituzione del backing virtio-mem HVF. Con snapshot interni, le variabili
+EFI raw costituiscono un ulteriore impedimento perché il nodo è scrivibile.
+[Implementazione UTM 4.7.5](https://github.com/utmapp/UTM/blob/v4.7.5/Services/UTMQemuVirtualMachine.swift#L236-L258)
+
+La prova minima con RAM fissa, framebuffer software, disco VirtIO e EFI
+qcow2 salva e ripristina la RAM in un nuovo processo QEMU. Conservare tutti
+i nodi scrivibili, verificare gli errori del job `snapshot-save` prima
+dell'uscita e avviare QEMU fermo con `-S` per il `snapshot-load` prima di
+`cont`. La presenza del comando QMP e lo stato `concluded` del job da soli
+non attestano il successo. L'app deve mantenere lo stato salvato in caso
+di errore alla riapertura e lasciare disponibile la sessione corrente se
+il salvataggio fallisce. Il profilo accelerato richiede un meccanismo per
+conservare e ricostruire lo stato dei contesti e delle risorse host del
+renderer, oltre al supporto degli altri dispositivi.
+[Riferimento QMP](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-snapshot-save)
+
+## Candidata software per `virtio-ramfb`
+
+Il QEMU 10.0.12 distribuito salvava la memoria di Windows PE ma al ripristino
+lasciava inattivo il display. [La patch](virtio-ramfb-snapshot.patch) aggiunge
+`virtio-ramfb/framebuffer` versione 1 e riusa lo stato `ramfb` esistente per
+ricostruire la superficie dai dati ripristinati. Il builder richiede il file
+QEMU fissato dal digest dei sorgenti, la ricevuta esatta della propria base e
+il relink con sezioni identiche al riferimento. La verifica del binario
+rifiuta una candidata priva della sottosezione VMState richiesta.
+
+```sh
+python3 scripts/rebuild-ramfb-snapshot.py \
+  --source /private/qemu/source --build /private/qemu/build \
+  --link-receipt /private/qemu/receipt.json \
+  --reference-app /Applications/Perpendicular.app \
+  --output /private/new-ramfb-candidate
+```
+
+Se il percorso dei vecchi header Epoxy è stato ritirato dalla macchina,
+passare `--epoxy-include` con la directory che contiene `epoxy/gl.h`. L'output
+è un eseguibile di prova firmato con riferimenti alle librerie del bundle usato
+come base. Il ciclo locale con `virtio-ramfb`, RAM fissa, `virtio-blk-pci`, EFI
+qcow2, swtpm e ISO di Windows 11 ARM64 ha ripreso e reso modificabile il testo
+non salvato in Blocco note. Il save va eseguito dopo aver consegnato al guest
+i rilasci dei tasti. La candidata resta fuori dalla build produttiva, che usa
+il profilo accelerato. [Evidenze](../../docs/VERIFICATION.md#14-dicembre--snapshot-qemu-e-ripresa-della-vm)
+
+## Esperimenti storici con Windows S4
+
+La patch seguente è una candidata per la ripresa interna a Windows. Le
+prove S4 restano documentate come storico di SYS-007.
 
 La prima prova M4/Windows ARM64 termina con bugcheck0x1e su
 `MRS x8, ERRIDR_EL1` (`0xd5385308`). Il modello ARM comune di QEMU definisce
@@ -43,26 +97,14 @@ uguaglianza dell'intero file. Originali, VM e app canonica non vengono modificat
 L'output contiene una app separata firmata, patch/pin nel manifesto, ricevuta e
 log privati. Le dipendenze impacchettate devono rimanere quelle della base.
 
-## Prossimo criterio
-
-Analizzare il dump kernel Windows del secondo guasto con un lettore di dump
-kernel adeguato, identificare modulo/stack e conservare i dati/protezioni.
-Un parser di minidump utente non è una misura valida di un dump kernel.
+## Evidenze storiche S4
 
 Sul profilo principale .113, il 2 dicembre la stessa ricetta ha superato
 il relink e i gate. QEMU è uscito, la riapertura ha raggiunto la ripresa S4
 e Windows ha registrato un'eccezione prima di ripiegare sull'avvio completo.
 Il dump e il PDB del kernel installato collocano il bugcheck in
 `PsSetProcessFaultInformation` durante la gestione di un'eccezione all'avvio
-di un thread. Il prossimo confronto deve identificare la prima divergenza
-dopo la ripresa. [Cronologia verificata](../../docs/VERIFICATION.md#2-dicembre--ripresa-s4-individuata-nella-cronologia).
-
-Qualificare il ciclo con un checkpoint offline e sulla VM autorizzata
-per la prova. Il criterio è una finestra con testo non salvato che sopravvive
-con medesimo processo/sessione, grafica e input utilizzabili. Poi integrare UI,
-chiusura automatica, stato persistente, compatibilità configurazione/runtime e
-verifica main. Bloccare modifiche hardware/configurazione durante stato salvato;
-non scartare mai automaticamente una sessione per avviare Windows da zero.
+di un thread. [Cronologia verificata](../../docs/VERIFICATION.md#2-dicembre--ripresa-s4-individuata-nella-cronologia).
 
 Il primo esito negativo e il secondo candidato sono registrati in
 [VERIFICATION.md](../../docs/VERIFICATION.md#30-ottobre--prima-prova-ibernazione-e-bugcheck)

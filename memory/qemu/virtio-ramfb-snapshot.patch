@@ -1,0 +1,30 @@
+--- a/hw/display/virtio-ramfb.c
++++ b/hw/display/virtio-ramfb.c
+@@ -80,13 +80,26 @@
+     .gl_block = virtio_ramfb_gl_block,
+ };
+ 
++static const VMStateDescription vmstate_virtio_ramfb_framebuffer = {
++    .name = "virtio-ramfb/framebuffer",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT_POINTER(ramfb, VirtIORAMFBBase, ramfb_vmstate, RAMFBState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const VMStateDescription vmstate_virtio_ramfb = {
+     .name = "virtio-ramfb",
+     .version_id = 2,
+     .minimum_version_id = 2,
+     .fields = (VMStateField[]) {
+         /* no pci stuff here, saving the virtio device will handle that */
+-        /* FIXME */
+         VMSTATE_END_OF_LIST()
++    },
++    .subsections = (const VMStateDescription * const[]) {
++        &vmstate_virtio_ramfb_framebuffer,
++        NULL
+     }
+ };
