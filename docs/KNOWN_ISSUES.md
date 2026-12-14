@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — correzione v21 verificata nella main.** Il compositore ha salvato due texture dopo il rilascio del loro export. Il ciclo dal menu ha ripreso documento e Direct3D nell’app principale. Un secondo salvataggio dalla sessione ripresa è confermato su disco. Rimane il caricamento dopo spegnimento e riaccensione del Mac. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)
+
 **14 dicembre — nuovo rifiuto su texture con export rilasciato.** Con il budget aggiornato, la main ha superato la verifica preliminare delle risorse e si è fermata sulla texture BGRA 384×416 del compositore. Il renderer presumeva che un oggetto D3D11 ancora vivo avesse sempre un export VirtIO attivo. Il caso è riprodotto nella prova isolata, che ora salva e ripristina la texture e verifica un nuovo export con gli stessi pixel. Windows ha mantenuto i due processi di prova dopo il rifiuto. [Evidenze](VERIFICATION.md#14-dicembre--texture-con-export-rilasciato)
 
 **14 dicembre — nuovo rifiuto dopo ripresa sullo stesso avvio del Mac.** Il checkpoint preparato è stato caricato conservando i due PID di prova. Il salvataggio successivo ha superato il limite precedente di 512 MiB di risorse Neptune; Windows è rimasto attivo con grafica nativa. Aumentati i limiti nel QEMU candidato; salvataggio e ripresa oltre la soglia verificati su ARM sintetico. [Evidenze](VERIFICATION.md#14-dicembre--limiti-neptune-dopo-la-riapertura)
