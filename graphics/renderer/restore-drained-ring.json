@@ -7,6 +7,7 @@
     "server/render_state.h": "03fafaa0b08e3c68df8a7289cb10e22637a6cb2742acc8d1f68cc4f6bf7e611f",
     "src/neptune/npt_context.c": "95de3066325babce55b7dd6d1f1ce25b66e2d0671c567c317416e068561e2a04",
     "src/neptune/npt_context.h": "e25369200455b71c8785deeb52bbd5c5f3e1b9200dbaf5d0dac7f13d4bca7bc9",
+    "src/neptune/npt_overrides_shared_handle.c": "b8a9c35e30f84e918148a2efc237e672399a02745527af6f76988acd36a351ca",
     "src/neptune/npt_renderer.c": "a33e6d8eff12b184361d5d75aa8ff1674a7c69f2859170a116f1d93b4aca9867",
     "src/neptune/npt_renderer.h": "7705d923d1e6010e2afdb06a63fa46e506e73c0f50dbb62ddd85563e3d26d688",
     "src/neptune/npt_resource.c": "545c659d1bb5056c45122010b94e7bc9474d09c335e25c0aa50e2da31a1744ab",
@@ -21,5 +22,9 @@
   },
   "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422",
   "texture_state_version": 1,
-  "d3d11_state_version": 1
+  "d3d11_state_version": 2,
+  "shader_fixture": {
+    "checkpoint-vs.dxbc": "05d0bcb70b1fabc9b0dc0cba24b3339cad62919e3ee223ca028bf5e657f46c9c",
+    "checkpoint-ps.dxbc": "0d86e9e8fdbda1e1b7a72e610e44b80b4146bdd3a6c4fdfe3b56f8407537e96c"
+  }
 }

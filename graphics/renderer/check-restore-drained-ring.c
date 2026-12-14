@@ -14,7 +14,7 @@ enum {
    checkpoint_seqno = virtqueue_seqno + 1,
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
-   checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43,
+   checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -266,6 +266,105 @@ write_clear_command(uint64_t *words)
 }
 
 static void
+create_shader(const char *path, uint32_t type, uint64_t id)
+{
+   uint64_t words[512] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header) + sizeof(uint64_t);
+   FILE *file = fopen(path, "rb");
+   if (!file)
+      exit(30);
+   const size_t size = fread(cursor, 1, sizeof(words) - sizeof(*header) - 4 * sizeof(uint64_t), file);
+   if (ferror(file) || !feof(file) || fclose(file) || !size || size % 4)
+      exit(31);
+   uint8_t *count = base + sizeof(*header);
+   append64(&count, size);
+   cursor += size;
+   append64(&cursor, size); /* BytecodeLength */
+   append64(&cursor, 0); /* class linkage */
+   append64(&cursor, id);
+   *header = (struct npt_command_header){
+      .cmd_type = type, .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+bind_shader(uint32_t type, uint64_t id)
+{
+   uint64_t words[6] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append64(&cursor, id);
+   append64(&cursor, 0); /* class instances array */
+   append32(&cursor, 0);
+   *header = (struct npt_command_header){
+      .cmd_type = type, .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+struct triangle_draw {
+   struct npt_command_header header;
+   uint32_t count, start;
+};
+
+static const struct triangle_draw draw_triangle = {
+   .header = {
+      .cmd_type = CONTEXT_CMD(Draw), .object_id = immediate_id,
+      .cmd_size = sizeof(struct triangle_draw),
+   },
+   .count = 3,
+};
+
+static void
+create_draw_pipeline(const char *vertex, const char *pixel)
+{
+   create_shader(vertex, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                                      NPT_METHOD_ID3D11Device_CreateVertexShader), vertex_id);
+   create_shader(pixel, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                                     NPT_METHOD_ID3D11Device_CreatePixelShader), pixel_id);
+   bind_shader(CONTEXT_CMD(VSSetShader), vertex_id);
+   bind_shader(CONTEXT_CMD(PSSetShader), pixel_id);
+
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append32(&cursor, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(IASetPrimitiveTopology),
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+
+   cursor = base + sizeof(*header);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   const float viewport[6] = {1, 1, 2, 2, 0, 1};
+   memcpy(cursor, viewport, sizeof(viewport));
+   cursor += sizeof(viewport);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(RSSetViewports), .object_id = immediate_id,
+      .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+   struct triangle_draw draw = draw_triangle;
+   submit(&draw, sizeof(draw));
+}
+
+static void
+mark_expected_triangle(uint32_t *texels)
+{
+   for (unsigned y = 1; y < 3; y++) {
+      for (unsigned x = 1; x < 3; x++)
+         texels[y * tex_width + x] = 0xffffff00u;
+   }
+}
+
+static void
 create_deferred_context(void)
 {
    uint64_t words[6] = {0};
@@ -321,7 +420,11 @@ static void
 expect_pixels(const void *actual, const void *expected)
 {
    if (memcmp(actual, expected, texel_count * sizeof(uint32_t))) {
+      const uint32_t *got = actual;
+      const uint32_t *want = expected;
       fprintf(stderr, "D3D11 texture contents differ\n");
+      for (unsigned i = 0; i < texel_count; i++)
+         fprintf(stderr, "pixel %u: got %08x expected %08x\n", i, got[i], want[i]);
       exit(6);
    }
 }
@@ -408,12 +511,13 @@ freeze_rings(const void *metadata, struct virgl_renderer_neptune_reply_stream_st
 
 int main(int argc, char **argv)
 {
-   if (argc != 3)
+   if (argc < 3)
       return 1;
-   const bool graph = strncmp(argv[1], "graph-", 6) == 0;
-   const char *action = graph ? argv[1] + 6 : argv[1];
+   const bool draw = strncmp(argv[1], "draw-", 5) == 0;
+   const bool graph = draw || strncmp(argv[1], "graph-", 6) == 0;
+   const char *action = argv[1] + (draw ? 5 : graph ? 6 : 0);
    const bool save = strcmp(action, "save") == 0;
-   if (!save && strcmp(action, "restore") != 0)
+   if ((!save && strcmp(action, "restore") != 0) || argc != (draw && save ? 5 : 3))
       return 1;
 
    check(virgl_renderer_init(&cookie, VIRGL_RENDERER_NEPTUNE | VIRGL_RENDERER_NO_VIRGL |
@@ -441,6 +545,10 @@ int main(int argc, char **argv)
       create_device(save);
    const struct texture_update initial = texture_update(false);
    const struct texture_update resumed = texture_update(true);
+   uint32_t expected_initial[texel_count];
+   memcpy(expected_initial, initial.texels, sizeof(expected_initial));
+   if (draw)
+      mark_expected_triangle(expected_initial);
    struct npt_cmd_wait_virtqueue_seqno wait = {
       .header = { .cmd_type = RING_CMD(WAIT_VQ_SEQNO), .cmd_size = sizeof(wait) },
       .ring_id = ring_id, .seqno = virtqueue_seqno,
@@ -452,6 +560,8 @@ int main(int argc, char **argv)
       submit(&update, sizeof(update));
       if (graph) {
          create_bound_target();
+         if (draw)
+            create_draw_pipeline(argv[3], argv[4]);
          expect_bound_target(bytes); /* hold a second registration of view_id */
          if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph) == 0)
             return 22;
@@ -547,13 +657,14 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != 4 || state.graph.state_size >= sizeof(state.graph_bytes))
+         if (state.graph.object_count != (draw ? 6 : 4) ||
+             state.graph.state_size >= sizeof(state.graph_bytes))
             return 23;
          memcpy(state.graph_bytes, graph_memory, state.graph.state_size);
       }
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
             "capture original texture with its ring parked");
-      expect_pixels(transfer, initial.texels);
+      expect_pixels(transfer, expected_initial);
       memcpy(state.texels, transfer, sizeof(state.texels));
       memcpy(state.ring, bytes, sizeof(state.ring));
       FILE *file = fopen(argv[2], "wbx");
@@ -565,7 +676,7 @@ int main(int argc, char **argv)
       if (!file || fread(&state, sizeof(state), 1, file) != 1 || fclose(file))
          return 5;
       memcpy(transfer, state.texels, sizeof(state.texels));
-      expect_pixels(transfer, initial.texels);
+      expect_pixels(transfer, expected_initial);
 
       if (graph) {
          if (state.graph.state_size > sizeof(state.graph_bytes))
@@ -610,7 +721,7 @@ int main(int argc, char **argv)
       memset(transfer, 0, sizeof(state.texels));
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
             "read restored texture");
-      expect_pixels(transfer, initial.texels);
+      expect_pixels(transfer, expected_initial);
 
       initial_head = state.ring_state.head;
       if (initial_head >= buffer_bytes || state.ring_state.reply.position != 2 * desc_reply_size)
@@ -640,6 +751,8 @@ int main(int argc, char **argv)
          uint64_t clear[8];
          const size_t size = write_clear_command(clear);
          end = enqueue(bytes, end, clear, size);
+         if (draw)
+            end = enqueue(bytes, end, &draw_triangle, sizeof(draw_triangle));
       } else {
          end = enqueue(bytes, end, &resumed, sizeof(resumed));
       }
@@ -658,8 +771,20 @@ int main(int argc, char **argv)
          uint32_t magenta[texel_count];
          for (unsigned i = 0; i < texel_count; i++)
             magenta[i] = 0xffff00ffu;
+         if (draw)
+            mark_expected_triangle(magenta);
          expect_pixels(transfer, magenta);
-         puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
+         if (draw) {
+            const uint64_t original_size = state.graph.state_size;
+            check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
+                  "capture the restored shaders again");
+            if (state.graph.object_count != 6 || state.graph.state_size != original_size)
+               return 32;
+            puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
+            puts("draw-restore: resumed worker captured the six objects again");
+         } else {
+            puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
+         }
       } else {
          expect_pixels(transfer, resumed.texels);
       }
@@ -673,6 +798,8 @@ int main(int argc, char **argv)
    virgl_renderer_resource_unmap(transfer_id);
    virgl_renderer_resource_unmap(resource_id);
    virgl_renderer_context_destroy(context_id);
+   if (graph)
+      virgl_renderer_resource_unref(graph_id);
    virgl_renderer_resource_unref(checkpoint_id);
    virgl_renderer_resource_unref(transfer_id);
    virgl_renderer_resource_unref(resource_id);

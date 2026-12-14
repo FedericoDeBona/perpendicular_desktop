@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa di un draw D3D11 con shader attivi
+
+- **Base e candidata.** Confrontate le sezioni Mach-O del renderer e del server .114 `eb41e535…`/`ccdd0fbf…`. La coppia firmata `28363497…`/`0df7ad2b…` include il [checkpoint D3D11 v2](../graphics/renderer/checkpoint-d3d11-draw.patch) e usa il DXMT corrente. Ripetute con esito positivo le prove di ring, texture e render target. I primi tentativi di compilare la fixture hanno richiesto una correzione della dichiarazione Win32 e un linker con la libreria LLVM disponibile. La ricetta con clang/lld x86 e Wine 11.0 produce i due bytecode con i digest del [pin](../graphics/renderer/restore-drained-ring.json).
+- **Ripresa, PASS circoscritto.** Nel primo worker un draw colora quattro pixel di giallo nel viewport 2×2. Il checkpoint contiene sei oggetti e i binding attivi. Il secondo worker riceve solo il file salvato, inizializza la superficie al magenta e invia un nuovo draw attraverso lo stesso ring. La lettura GPU trova i quattro pixel gialli e gli altri otto magenta. Il ring avanza da 168 a 320 mantenendo l’ID della texture 37. Il secondo worker acquisisce nuovamente tutti e sei gli oggetti. Log, ricevuta e file in `QA/vmstate-d3d11-draw-20261214-QZBUgC`.
+- **Perimetro.** La prova copre il contesto immediato, due shader senza class linkage e un render target locale. Risorse condivise, scanout, altri oggetti D3D11 e il passaggio attraverso QEMU restano aperti. Clone e VM principale non avviati. La main conserva la distribuzione ordinaria.
+
 ## 14 dicembre — Ripresa delle viste di rendering D3D11
 
 - **Base e candidata.** Verificati nuovamente il renderer e il server .114 `eb41e535…`/`ccdd0fbf…` contro le sezioni Mach-O del build esatto. La coppia firmata `ef802913…`/`1e829692…` usa il backend DXMT installato. Il builder applica la [patch del checkpoint](../graphics/renderer/checkpoint-d3d11-targets.patch) e verifica anche i due casi ring e texture precedenti.

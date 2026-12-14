@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — shader D3D11 ripresi in un nuovo worker.** La candidata ricrea vertex e pixel shader con gli stessi ID, ripristina i binding e il viewport e usa la coda ripresa per eseguire un nuovo draw con DXMT. Prossimo passo, portare la cattura e il caricamento del renderer nel checkpoint QEMU e osservare i tipi di risorse usati dal desktop Windows. Risorse condivise, scanout e ripresa nella VM principale restano aperti. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-di-un-draw-d3d11-con-shader-attivi)
+
 **14 dicembre — ripresa di una vista D3D11 e della texture associata in un nuovo worker.** La candidata ricrea dispositivo, contesto immediato, texture e vista con gli ID Wire2 salvati. Il ring ripreso usa la vista per modificare i pixel con DXMT e il contesto conserva il render target associato. Restano aperti gli altri oggetti del renderer, le risorse condivise, lo scanout e la ripresa nella VM principale. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-viste-di-rendering-d3d11)
 
 **14 dicembre — ripresa della memoria dinamica verificata nella candidata.** Con QEMU HVF, Windows PE ha ripreso documento, 256 MiB aggiunti e 256 MiB di pagine balloon dopo l’uscita di QEMU e swtpm. I driver hanno poi restituito le pagine e aggiunto altri 128 MiB. La scheda isolata con i dispositivi della main segnala soltanto il blocco `virgl`. Il renderer con accelerazione e il ciclo nella VM principale restano aperti. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-della-memoria-dinamica-hvf)

@@ -29,6 +29,8 @@ def main():
     for option in ('source', 'build', 'ninja', 'reference-app', 'dxmt-include',
                    'epoxy-include', 'output'):
         parser.add_argument('--' + option, type=Path, required=True)
+    parser.add_argument('--shader-directory', type=Path,
+                        help='Directory with the compiled checkpoint-draw.hlsl fixture')
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
     build = args.build.resolve(strict=True)
@@ -40,6 +42,13 @@ def main():
     if REPO in out.parents:
         raise ValueError('Keep candidate artifacts outside the repository')
     pins = json.loads((RENDERER / 'restore-drained-ring.json').read_text())
+    shader_paths = []
+    if args.shader_directory:
+        for name in ('checkpoint-vs.dxbc', 'checkpoint-ps.dxbc'):
+            path = args.shader_directory.resolve(strict=True) / name
+            if digest(path) != pins['shader_fixture'][name]:
+                raise ValueError('Different draw fixture bytecode: ' + name)
+            shader_paths.append(path)
     for name, expected in pins['sources'].items():
         if digest(source / name) != expected:
             raise ValueError('Reference source differs: ' + name)
@@ -88,7 +97,7 @@ def main():
 
     patches = [RENDERER / name for name in ('restore-drained-ring.patch',
                                              'restore-d3d11-texture.patch', 'capture-neptune-rings.patch',
-                                             'checkpoint-d3d11-targets.patch')]
+                                             'checkpoint-d3d11-targets.patch', 'checkpoint-d3d11-draw.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:
@@ -165,6 +174,11 @@ def main():
     for prefix, filename in (('', 'ring.state'), ('graph-', 'd3d11.state')):
         for mode in ('save', 'restore'):
             print(run([probe, prefix + mode, out / filename], env=environment, timeout=30).strip())
+    if shader_paths:
+        draw_environment = {**environment, 'PERP_NEPTUNE_CHECKPOINT_D3D11': '1'}
+        image = out / 'draw.state'
+        print(run([probe, 'draw-save', image, *shader_paths], env=draw_environment, timeout=30).strip())
+        print(run([probe, 'draw-restore', image], env=draw_environment, timeout=30).strip())
     (out / 'receipt.json').write_text(json.dumps({
         'base': {member: digest(native / member) for member in
                  ('lib/libvirglrenderer.1.dylib', 'bin/virgl_render_server')},
@@ -173,6 +187,7 @@ def main():
         'ring_state_version': pins['ring_state_version'],
         'texture_state_version': pins['texture_state_version'],
         'd3d11_state_version': pins['d3d11_state_version'],
+        'verified_draw_fixture': pins['shader_fixture'] if shader_paths else None,
     }, indent=2) + '\n')
     print(candidate)
 

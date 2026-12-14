@@ -61,6 +61,23 @@ e i contesti differiti. Gli altri stati D3D11, le risorse condivise, lo
 scanout e la serializzazione QEMU restano da integrare.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-delle-viste-di-rendering-d3d11)
 
+Il [checkpoint dei draw D3D11](checkpoint-d3d11-draw.patch) estende il formato
+alla versione 2. Con `PERP_NEPTUNE_CHECKPOINT_D3D11=1` dall'avvio del renderer,
+conserva il bytecode dei vertex e pixel shader senza class linkage, i relativi
+binding, la topologia, i viewport e gli scissor del contesto immediato. Il
+nuovo worker può eseguire un altro `Draw` senza ricreare gli shader dal guest.
+
+Per ripetere la prova, compila `compile-checkpoint-shaders.c` con
+`clang --target=i686-pc-windows-msvc -O2 -c`. Collega l'oggetto con
+`lld -flavor link /subsystem:console /entry:entry /nodefaultlib` e le librerie
+di importazione x86 `d3dcompiler.lib` e `kernel32.Lib` del Windows SDK.
+Esegui il binario con Wine 11.0 in una directory privata che contenga
+`checkpoint-draw.hlsl`. Passa la directory con i due file DXBC risultanti
+a `rebuild-neptune-ring.py --shader-directory`. Il builder verifica i
+digest pinned e passa al secondo worker solo il file di checkpoint.
+Risorse condivise, scanout e integrazione QEMU restano aperti.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-di-un-draw-d3d11-con-shader-attivi)
+
 `prepare-native-wire2.py` prepara sorgenti da archivi, generatore e inventari pinned. `package-native-wire2.py` confeziona soltanto gli output della coppia originariamente qualificata; non è il confezionatore universale di host-7. I vecchi adattatori `rebuild-native-renderer.py` e `rebuild-local-graphics.py` richiedono le proprie basi e non aggiornano automaticamente il runtime Wire2 corrente.
 
 `scripts/rebuild-native-export.py` conserva la ricetta dell’export host e richiede `.build/Native3D` e un riferimento coerente. La presenza dello script non dimostra che gli input di ogni ricetta storica siano ancora disponibili o che una ricostruzione identica sia stata verificata dopo la pulizia. Per cambiare il renderer partire dagli input privati host-7, produrre una nuova coppia, registrare provenienza e qualificare il passaggio interessato nell’app reale.
