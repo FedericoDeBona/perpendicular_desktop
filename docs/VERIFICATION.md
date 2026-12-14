@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Primo salvataggio dal menu nell’app principale
+
+- **Implementazione.** Il comando esplicito «Salva stato e chiudi» usa QEMU CPR in un file privato, arresta il processo dopo la cattura confermata, controlla l’identità di disco, firmware, TPM, impostazioni e runtime e riprende all’apertura. Una prova isolata del filesystem verifica recupero della sorgente dopo rifiuto, rigetto di un’immagine con disco cambiato e consumo dell’immagine dopo ripresa simulata.
+- **Distribuzione.** Build .114, QEMU VMState v6 e grafo v17 installati e firmati nella posizione canonica. Il processo QEMU ha usato il runtime immutabile derivato dal bundle e il disco, le variabili EFI e il TPM ordinari. CD di prova espulso prima del comando. Secure Boot attivo, desktop nativo e processo di prova Direct3D con fotogramma blu verificati prima del salvataggio. Il collegamento cartelle ha riportato un errore già visto durante la preparazione, mentre il canale comandi Windows è operativo.
+- **Main, salvataggio NON SUPERATO.** Selezionato il comando dal menu con un documento di prova non salvato. Una superficie senza oggetto proprietario viene catturata. Il contesto del compositore 7 rifiuta una texture BGRA 1024×1 con 11 mip level. Il salvataggio parziale viene rimosso e QEMU torna `running`. Dopo il rifiuto gli stessi PID di Blocco note e dell’app Direct3D restituiscono il testo originario, accettano una modifica e presentano un fotogramma verde. L’app mostra l’errore di Neptune. La verifica della ripresa dopo uscita resta aperta.
+
 ## 14 dicembre — Superfici condivise conservate dopo il rilascio del produttore
 
 - **App principale, v15 e v16.** Il contesto di copia VirGL2 supera la cattura. Il grafo v15 rifiuta una texture del compositore con `MiscFlags=0x40000002`. La v16 conserva la combinazione osservata e acquisisce il contesto DWM di 235 oggetti (84.685.708 byte). Due risorse nel contesto 15 (1.024 byte ciascuna) restano importate da DWM dopo il rilascio degli oggetti originari. La cattura complessiva viene rifiutata in 14,042 s e la stessa VM con il desktop nativo riprende.

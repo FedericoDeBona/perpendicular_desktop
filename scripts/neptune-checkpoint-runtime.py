@@ -49,6 +49,8 @@ def requirements():
 
 def verify(native, manifest):
     if 'neptune_checkpoint' not in manifest:
+        if (native / RECEIPT).exists():
+            raise ValueError('The checkpoint receipt has no matching runtime capability')
         return False
     qemu, renderer, patches, renderer_patches = requirements()
     receipt = load(native / RECEIPT)

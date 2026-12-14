@@ -11,6 +11,16 @@ struct NativeGraphics {
         manifest["hvf_memory_quiesce_version"] as? Int == 1
     }
     var supportsVenus:Bool {manifest["venus_version"] as? Int == 1}
+    private static func checkpointSupported(_ manifest:[String:Any])->Bool {
+        guard let checkpoint=manifest["neptune_checkpoint"] as? [String:Int] else{return false}
+        return checkpoint["qemu_state_version"] == 6 && (checkpoint["renderer_graph_version"] ?? 0) >= 16
+    }
+    var supportsCheckpoint:Bool {Self.checkpointSupported(manifest)}
+    static func advertisesCheckpoint(root:URL)->Bool {
+        guard let data=try? Data(contentsOf:root.appendingPathComponent("runtime.json")),data.count<=65536,
+              let manifest=try? JSONSerialization.jsonObject(with:data) as? [String:Any] else{return false}
+        return checkpointSupported(manifest)
+    }
 
 
     init(root:URL)throws{
@@ -75,6 +85,11 @@ struct NativeGraphics {
         for (capability,variable) in flags {values[variable]=manifest[capability] as? Bool == true ? "1":"0"}
         for name in ["NPT_D3D11_LIBRARY_PATH","NPT_DXGI_LIBRARY_PATH","NPT_D3D12_LIBRARY_PATH"] {
             values[name]=root.appendingPathComponent("lib/libdxmt-native.dylib").path
+        }
+        if supportsCheckpoint {
+            values["PERP_HVF_MEMORY_CHECKPOINT"]="1"
+            values["PERP_NEPTUNE_VMSTATE"]="1"
+            values["PERP_NEPTUNE_CHECKPOINT_D3D11"]="1"
         }
         return values
     }

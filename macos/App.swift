@@ -140,6 +140,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         installMenuBarItem()
         showMainWindow()
         startMachineObservation()
+        if machine?.checkpoint.exists == true {showWindows()}
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{showMainWindow();return false}
@@ -209,6 +210,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         }
         displayMenu.addItem(.separator())
         displayMenu.addItem(menuCommand("Recovery Display",#selector(toggleRecoveryDisplay),target:self))
+        menu.addItem(menuCommand("Salva stato e chiudi",#selector(saveSessionAndQuit),target:self))
         menu.addItem(menuCommand("Spegni Windows",#selector(shutdownWindows),target:self))
         menu.addItem(menuCommand("Arresta Windows forzatamente…",#selector(forceStopWindows),target:self))
         menu.addItem(.separator())
@@ -242,6 +244,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         item.button?.setAccessibilityIdentifier("perpendicular-menu-bar")
         let menu=NSMenu(title:"Perpendicular")
         menu.addItem(menuCommand("Apri",#selector(showWindows),target:self))
+        menu.addItem(menuCommand("Salva stato e chiudi",#selector(saveSessionAndQuit),target:self))
         menu.addItem(menuCommand("Spegni",#selector(shutdownWindows),target:self))
         menu.addItem(menuCommand("Forza spegnimento",#selector(forceStopWindows),target:self))
         item.menu=menu
@@ -320,6 +323,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         menu.addItem(.separator())
         if machineState == .stopped {add(L("Avvia Windows"),#selector(showWindows))}
         else {
+            add(L("Salva stato e chiudi"),#selector(saveSessionAndQuit))
             add(L("Spegni Windows"),#selector(shutdownWindows))
             add(L("Arresta Windows forzatamente…"),#selector(forceStopWindows))
         }
@@ -332,6 +336,10 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     func applicationWillTerminate(_ notification:Notification){network.stop();machineStateTask?.cancel();memoryController?.stop();localControl?.stop();machine?.closeDesktop()}
     var desktopAvailable:Bool {machine != nil}
     var canStopWindows:Bool {machine != nil && machineState.pid != nil && machineOperation == nil && !restarting}
+    var canSaveSession:Bool {
+        guard case .running=machineState,let machine else{return false}
+        return canStopWindows && machine.supportsCheckpoint && !machine.checkpoint.exists
+    }
     func setInterfaceLanguage(_ value:InterfaceLanguage){
         guard value != interfaceLanguage else{return}
         UserDefaults.standard.set(value.rawValue,forKey:InterfaceLanguage.preferenceKey)
@@ -472,7 +480,10 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             settingsFailed=true;settingsNotice=error.localizedDescription
         }
     }
-    var canEditVMSettings:Bool {machine != nil && machineState == .stopped && machineOperation == nil && !restarting}
+    var canEditVMSettings:Bool {
+        machine != nil && machineState == .stopped && machineOperation == nil &&
+        !restarting && machine?.checkpoint.exists != true
+    }
     func saveVMSettings(_ requested:MachineSettings){
         guard canEditVMSettings,let machine else{return}
         do {
@@ -535,7 +546,9 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     @objc func showWindows(){
         guard machine != nil,machineOperation == nil,!restarting else{return}
         desktopFailedTarget=nil;launcherNotice=nil
-        machineStateRevision=UUID();machineOperation=machineState == .stopped ? .starting:.opening
+        machineStateRevision=UUID()
+        if machine?.checkpoint.exists == true {machineOperation = .resumingSession}
+        else {machineOperation=machineState == .stopped ? .starting:.opening}
         Task{@MainActor [weak self] in
             guard let self else{return};defer{self.machineOperation=nil}
             do {
@@ -556,6 +569,33 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             guard let self else{return};defer{self.machineOperation=nil}
             do {try await machine.shutdown();self.acceptMachineState(await machine.observedState())}
             catch {self.launcherNotice=L("Non riesco a richiedere lo spegnimento. %@",error.localizedDescription)}
+        }
+    }
+
+    @objc private func saveSessionAndQuit(){
+        guard canSaveSession,let machine else{return}
+        machineStateRevision=UUID();machineOperation = .savingSession;launcherNotice=nil
+        desktopResizeTask?.cancel();desktopResizeTask=nil
+        machine.finishDesktopResolution()
+        Task{@MainActor [weak self] in
+            guard let self else{return}
+            await self.memoryController?.stopAndWait()
+            do {
+                try await machine.saveSession()
+                self.acceptMachineState(.stopped)
+                self.machineOperation=nil
+                NSApp.terminate(self)
+            }catch {
+                self.acceptMachineState(await machine.observedState())
+                self.memoryController?.guestReady=self.guestCapabilities["memoryStatus"] == true
+                self.memoryController?.start()
+                self.machineOperation=nil
+                self.launcherNotice=L("Impossibile salvare la sessione Windows. %@",error.localizedDescription)
+                let alert=NSAlert()
+                alert.messageText=L("Impossibile salvare la sessione Windows.")
+                alert.informativeText=error.localizedDescription
+                _=alert.runModal()
+            }
         }
     }
 
@@ -685,6 +725,7 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         if item.action == #selector(showWindows) {return canOpenDesktop}
+        if item.action == #selector(saveSessionAndQuit) {return canSaveSession}
         if item.action == #selector(forceStopWindows) || item.action == #selector(shutdownWindows) {return canStopWindows}
         if item.action == #selector(selectDisplay(_:)) {
             item.state=machine?.configuration.graphics == item.representedObject as? String && machine?.configuration.recoveryDisplay != true ? .on:.off
@@ -696,7 +737,9 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         }
         return true
     }
-    private var canChangeDisplay:Bool {machine != nil && !restarting && machineOperation == nil}
+    private var canChangeDisplay:Bool {
+        machine != nil && !restarting && machineOperation == nil && machine?.checkpoint.exists != true
+    }
     private func restartDisplay(graphics:String?,recovery:Bool){
         guard let previous=machine,canChangeDisplay else{return}
         restarting=true;status=L("Restarting Windows…")

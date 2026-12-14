@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MachineOperation {
-    case starting, opening, shutdown, forcingStop, settings, quitting
+    case starting, opening, shutdown, forcingStop, settings, quitting, savingSession, resumingSession
 
     var title:String {
         switch self {
@@ -11,6 +11,8 @@ enum MachineOperation {
         case .forcingStop:L("Arresto forzato di Windows…")
         case .settings:L("Aggiornamento impostazioni…")
         case .quitting:L("Chiusura di Perpendicular…")
+        case .savingSession:L("Salvataggio della sessione Windows…")
+        case .resumingSession:L("Ripresa della sessione Windows…")
         }
     }
 }
@@ -41,7 +43,8 @@ struct LauncherWindowsStatus {
             case .shutdown,.forcingStop:return .init(kind:.stopping,title:L("Spegnimento"),detail:operation.title)
             case .opening:return .init(kind:.preparing,title:L("Preparazione desktop"),detail:operation.title)
             case .settings:return .init(kind:.busy,title:L("Aggiornamento impostazioni"),detail:operation.title)
-            case .quitting:return .init(kind:.busy,title:operation.title,detail:"")
+            case .quitting,.savingSession,.resumingSession:
+                return .init(kind:.busy,title:operation.title,detail:"")
             }
         }
         if restarting {return .init(kind:.restarting,title:L("Riavvio"),detail:L("Attendo il nuovo collegamento con Windows."))}

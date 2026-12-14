@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — primo salvataggio dal menu in .114.** Il bundle firmato con QEMU v6 e grafo v17 è installato nella posizione principale. Il comando «Salva stato e chiudi» è visibile e avvia il salvataggio. Neptune rifiuta una texture del compositore con 11 mip level. Windows riprende nella stessa istanza, con il documento di prova ancora modificabile e l’app Direct3D in grado di presentare un altro frame. Da verificare la candidata v18 e il ciclo completo nell’app principale. [Evidenze](VERIFICATION.md#14-dicembre--primo-salvataggio-dal-menu-nellapp-principale)
+
 **14 dicembre — superfici condivise rimaste nel compositore.** La candidata v16 acquisisce il grafo DWM di 235 oggetti e rifiuta ancora due superfici condivise dopo il rilascio del produttore. La v17 conserva e riprende anche quelle superfici nella prova ARM, inclusi i pixel e la nuova copia. Prossimo passo, ciclo dal menu nell’app installata sulla VM principale. [Evidenze](VERIFICATION.md#14-dicembre--superfici-condivise-conservate-dopo-il-rilascio-del-produttore)
 
 **14 dicembre — texture e shader osservati nella main.** La prova mirata del grafo v15 riprende texture immutabili, texture di staging e gli shader Hull e Domain con gli slot originali. La candidata combina il nuovo grafo con QEMU v6. Il tentativo nella main è in corso. [Evidenze](VERIFICATION.md#14-dicembre--texture-immutabili-staging-e-shader-di-tassellazione)

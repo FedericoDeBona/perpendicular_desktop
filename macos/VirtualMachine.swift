@@ -71,6 +71,12 @@ final class VirtualMachineController {
     private(set) var desktopResolutionPending=false
     private(set) var desktopBootMode:NSSize?
     let controlSocket: String
+    let supportsCheckpoint:Bool
+    var checkpoint:MachineCheckpoint {
+        MachineCheckpoint(directory:directory,runtime:runtime,machineID:configuration.id,
+                          controlSocket:controlSocket,disk:configuration.disk,variables:configuration.variables,
+                          firmware:configuration.firmware,tpmState:configuration.tpmStateFile)
+    }
 
     init(directory: URL, runtime: URL) throws {
         self.directory = directory
@@ -98,6 +104,9 @@ final class VirtualMachineController {
             }
         }
         controlSocket = "/tmp/perpendicular-\(getuid())-\(configuration.id.prefix(8)).sock"
+        let resources=runtime.deletingLastPathComponent().deletingLastPathComponent()
+        supportsCheckpoint=configuration.graphics == "native3D" && configuration.recoveryDisplay != true &&
+            NativeGraphics.advertisesCheckpoint(root:resources.appendingPathComponent("Native3D"))
     }
 
     var isRunning: Bool {
@@ -133,6 +142,7 @@ final class VirtualMachineController {
     var nativeGraphicsEnabled:Bool {configuration.graphics == "native3D" && configuration.recoveryDisplay != true}
     func applyingPendingSettings()async throws->VirtualMachineController {
         guard await observedState() == .stopped else{return self}
+        guard !checkpoint.exists else{return self}
         guard let settings=try MachineSettingsStore.pending(in:directory,machineID:configuration.id) else{return self}
         let file=directory.appendingPathComponent("machine.json")
         let bytes=try MachineSettingsStore.merged(settings,with:Data(contentsOf:file),machineID:configuration.id)
@@ -152,6 +162,7 @@ final class VirtualMachineController {
         try withDisplay(graphics:nil,recovery:enabled)
     }
     func withDisplay(graphics:String?,recovery:Bool)throws->VirtualMachineController {
+        guard !checkpoint.exists else {throw MachineSettings.failure(L("Riprendi la sessione salvata prima di cambiare il display."))}
         guard !isRunning else {throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Windows must finish shutting down before its display can change.")])}
         let file=directory.appendingPathComponent("machine.json")
         guard var value=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any],value["id"] as? String == configuration.id else {
@@ -175,6 +186,36 @@ final class VirtualMachineController {
         try await Task.detached {
             _=try MachineControl.execute(socket:socket,operation:"system_powerdown",expectedUUID:id,expectedPID:pid)
         }.value
+    }
+
+    func saveSession() async throws {
+        guard supportsCheckpoint,case .running(let pid)=await observedState() else {
+            throw MachineSettings.failure(L("Il runtime Windows in esecuzione non supporta il salvataggio della sessione."))
+        }
+        let resources=runtime.deletingLastPathComponent().deletingLastPathComponent()
+        let expected=resources.appendingPathComponent("Native3D/bin/qemu-system-aarch64")
+        let capacity=4*Int(MAXPATHLEN)
+        var executable=[UInt8](repeating:0,count:capacity)
+        let length=proc_pidpath(pid,&executable,UInt32(capacity))
+        guard length>0,
+              URL(fileURLWithPath:String(decoding:executable.prefix{$0 != 0},as:UTF8.self)).resolvingSymlinksInPath() == expected.resolvingSymlinksInPath() else {
+            throw MachineSettings.failure(L("Riavvia Windows con il runtime che supporta il salvataggio della sessione."))
+        }
+        let checkpoint=checkpoint
+        try await Task.detached {try await checkpoint.save(pid:pid)}.value
+        if let companion=tpm,companion.isRunning {
+            companion.terminate()
+            let deadline=ContinuousClock.now.advanced(by:.seconds(5))
+            while companion.isRunning,ContinuousClock.now<deadline {
+                try await Task.sleep(for:.milliseconds(50))
+            }
+            guard !companion.isRunning else {
+                throw MachineSettings.failure(L("Il TPM della VM sta ancora terminando."))
+            }
+        }
+        let tpmSocket="/tmp/perpendicular-tpm-\(getuid())-\(configuration.id.prefix(8)).sock"
+        try await stopPreviousTPM(socket:tpmSocket,vm:directory.appendingPathComponent("Windows"))
+        try await Task.detached {try checkpoint.seal()}.value
     }
 
     func showDesktop() async throws {
@@ -236,6 +277,14 @@ final class VirtualMachineController {
         }
         let resources=runtime.deletingLastPathComponent().deletingLastPathComponent()
         let native=nativeGraphicsEnabled ? try NativeGraphics(root:resources.appendingPathComponent("Native3D")):nil
+        let saved=checkpoint
+        let resuming=saved.exists
+        if resuming {
+            guard native?.supportsCheckpoint == true else {
+                throw MachineSettings.failure(L("La sessione Windows salvata richiede il runtime con cui è stata creata."))
+            }
+            try saved.verifyResume()
+        }
         let primary=HostDisplay.primary
         if let native,configuration.dynamicMemory != nil,!native.supportsDynamicMemory {
             throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("This graphics runtime has not been qualified for dynamic RAM. Use the qualified Windows IoT memory runtime.")])
@@ -313,6 +362,10 @@ final class VirtualMachineController {
                 "-object","memory-backend-ram,id=vmemram,size=\(memory.hotplugMiB)M",
                 "-device","virtio-mem-pci,id=vmem0,memdev=vmemram,requested-size=0,block-size=2M,dynamic-memslots=off"]
         }
+        if native?.supportsCheckpoint == true {
+            arguments += ["-global","nvme.x-perp-checkpoint=on"]
+        }
+        if resuming {arguments += ["-incoming","defer","-S"]}
         var launchEnvironment=native?.environment(directory:displayDirectory,session:session,primary:primary)
         // Keep the PCI identity Windows already uses for its 3D driver.
         // The VM attaches a single display device in either legacy configuration.
@@ -341,13 +394,21 @@ final class VirtualMachineController {
                 if tpm?.isRunning==true{tpm?.terminate()}
                 throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Windows could not start. See qemu.log in the machine folder.")])
             }
-            if FileManager.default.fileExists(atPath:controlSocket),case .running=await observedState() {return}
+            if FileManager.default.fileExists(atPath:controlSocket),case .running(let pid)=await observedState() {
+                if resuming {
+                    try await Task.detached {try await saved.resume(pid:pid)}.value
+                }
+                return
+            }
             try await Task.sleep(for:.milliseconds(30))
         }
         // A live VM can take longer on its first launch. The guest connection
         // and desktop retry report readiness; do not label a slow boot failed.
         guard machine?.isRunning == true else {
             throw CocoaError(.executableNotLoadable,userInfo:[NSLocalizedDescriptionKey:L("Windows stopped while starting.")])
+        }
+        if resuming {
+            throw MachineSettings.failure(L("Il runtime non ha aperto il canale di ripresa di Windows."))
         }
     }
 

@@ -33,6 +33,8 @@ def main():
                     '--app', str(source)], check=True)
     subprocess.run(['python3', str(Path(__file__).with_name('check-video-payload.py')),
                     '--app', str(source)], check=True)
+    subprocess.run(['python3', str(Path(__file__).with_name('neptune-checkpoint-runtime.py')),
+                    '--app', str(source)], check=True)
     native = source / 'Contents/Resources/Native3D'
     manifest = json.loads((native / 'runtime.json').read_text())
     if manifest.get('hvf_dynamic_memory_version') != 1:

@@ -30,6 +30,11 @@ final class RuntimeMemoryController {
         }
     }
     func stop(){task?.cancel();task=nil;guestReady=false;quiesceVerifiedPID=nil}
+    func stopAndWait() async {
+        let current=task
+        stop()
+        await current?.value
+    }
     private struct Guest:Sendable {let total:UInt64;let available:UInt64}
     private struct Snapshot:Sendable {
         let actual:UInt64,plugged:UInt64,requested:UInt64,reusable:UInt64,discarded:UInt64

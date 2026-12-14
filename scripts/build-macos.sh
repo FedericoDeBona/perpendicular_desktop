@@ -14,6 +14,7 @@ if [[ "${SKIP_RUNTIME:-0}" != 1 ]]; then
     python3 scripts/check-opengl-payload.py --app "$runtime_app"
     python3 scripts/check-x86-payload.py --app "$runtime_app"
     python3 scripts/check-video-payload.py --app "$runtime_app"
+    python3 scripts/neptune-checkpoint-runtime.py --app "$runtime_app"
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Guest"
 cp macos/Info.plist "$app/Contents/Info.plist"
@@ -46,7 +47,7 @@ xcrun clang -O2 -target arm64-apple-macosx14.0 -c macos/NativeTransport/ndt.c -o
 xcrun swiftc -swift-version 6 -O -parse-as-library -target arm64-apple-macosx14.0 \
     -import-objc-header macos/NativeTransport/bridge.h .build/native-transport.o \
     macos/RuntimeStore.swift macos/PipelineTrace.swift macos/NativeGraphics.swift macos/NativeDisplay.swift macos/DesktopConnection.swift macos/DesktopWindow.swift \
-    macos/VirtualMachine.swift macos/SharedFolders.swift macos/SambaServer.swift macos/SharedFolderIntegration.swift macos/MachineControl.swift macos/MachineSettings.swift macos/MachineSettingsPanel.swift macos/NetworkSettings.swift macos/NetworkSettingsPanel.swift macos/MemoryUnplugProgress.swift macos/MemoryReleaseBudget.swift macos/MemoryControl.swift macos/GuestBridge.swift macos/MacLocalControl.swift macos/HostDisplay.swift \
+    macos/VirtualMachine.swift macos/SharedFolders.swift macos/SambaServer.swift macos/SharedFolderIntegration.swift macos/MachineControl.swift macos/MachineCheckpoint.swift macos/MachineSettings.swift macos/MachineSettingsPanel.swift macos/NetworkSettings.swift macos/NetworkSettingsPanel.swift macos/MemoryUnplugProgress.swift macos/MemoryReleaseBudget.swift macos/MemoryControl.swift macos/GuestBridge.swift macos/MacLocalControl.swift macos/HostDisplay.swift \
     macos/CPUControl.swift macos/WindowRenderer.swift macos/Localization.swift macos/LauncherStatus.swift macos/Launcher.swift macos/App.swift \
     -o "$app/Contents/MacOS/Perpendicular"
 cp "$guest" guest/install.ps1 guest/install.cmd "$app/Contents/Resources/Guest/"
@@ -66,6 +67,7 @@ python3 scripts/check-memory-runtime.py --app "$app"
 python3 scripts/check-opengl-payload.py --app "$app"
 python3 scripts/check-x86-payload.py --app "$app"
 python3 scripts/check-video-payload.py --app "$app"
+python3 scripts/neptune-checkpoint-runtime.py --app "$app"
 python3 scripts/prepare-build-dependencies.py --app "$app"
 rm -rf "$app/Contents/Resources/Display2D"
 python3 scripts/package-network-runtime.py --app "$app"
