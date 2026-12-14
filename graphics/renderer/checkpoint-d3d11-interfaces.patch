@@ -1,0 +1,265 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index adf313e..d87b26c 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -39,6 +39,8 @@ struct npt_d3d11_record {
+ 
+ static const npt_object_type npt_d3d11_types[] = {
+-   NPT_OBJECT_TYPE_ID3D11DEVICE, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT,
+-   NPT_OBJECT_TYPE_ID3D11TEXTURE2D, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW,
++   NPT_OBJECT_TYPE_ID3D11DEVICE, NPT_OBJECT_TYPE_ID3D11DEVICE3,
++   NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3,
++   NPT_OBJECT_TYPE_ID3D11TEXTURE2D,
++   NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+    NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE,
+@@ -49,4 +51,15 @@ static const npt_object_type npt_d3d11_types[] = {
+ };
+ 
++static uint32_t
++npt_d3d11_base_type(uint32_t type)
++{
++   switch (type) {
++   case NPT_OBJECT_TYPE_ID3D11DEVICE3: return NPT_OBJECT_TYPE_ID3D11DEVICE;
++   case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3: return NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT;
++   case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1: return NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW;
++   default: return type;
++   }
++}
++
+ static bool
+ npt_d3d11_is_shader(uint32_t type)
+@@ -65,4 +78,15 @@ npt_d3d11_saved_index(struct hash_table *indices, void *object)
+ }
+ 
++static bool
++npt_d3d11_alias_supported(uint32_t primary, uint32_t alias)
++{
++   const uint32_t base = npt_d3d11_base_type(primary);
++   /* DXMT's video interfaces delegate to the parent. Processor and decoder
++    * objects keep their own state and remain outside this graph format. */
++   return primary == alias ||
++          (base == NPT_OBJECT_TYPE_ID3D11DEVICE && alias == NPT_OBJECT_TYPE_ID3D11VIDEODEVICE) ||
++          (base == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT && alias == NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
++}
++
+ static bool
+ npt_d3d11_enumerate(struct npt_context *ctx, struct hash_table *indices,
+@@ -92,7 +116,8 @@ npt_d3d11_enumerate(struct npt_context *ctx, struct hash_table *indices,
+                                                                &identity->ids[j]);
+             const struct npt_object *obj = found ? found->data : NULL;
+-            if (used == count || !obj || obj->host_ptr != primary->host_ptr ||
+-                obj->type != primary->type || !obj->regs ||
+-                obj->regs > NPT_D3D11_MAX_REFS - refs) {
++            if (used == count || !obj || !obj->host_ptr ||
++                !npt_d3d11_alias_supported(primary->type, obj->type) ||
++                (obj->type == primary->type && obj->host_ptr != primary->host_ptr) ||
++                !obj->regs || obj->regs > NPT_D3D11_MAX_REFS - refs) {
+                npt_log("D3D11 checkpoint refused registration %" PRIu64
+                        " type %u for primary %" PRIu64 " type %u",
+@@ -437,5 +462,6 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    if (record->primary != index)
+       return true;
+-   if (record->type == NPT_OBJECT_TYPE_ID3D11DEVICE) {
++   const uint32_t type = npt_d3d11_base_type(record->type);
++   if (type == NPT_OBJECT_TYPE_ID3D11DEVICE) {
+       record->data.device.flags = NPT_D3D11_METHOD(object, ID3D11Device_GetCreationFlags)(object);
+       record->data.device.level = NPT_D3D11_METHOD(object, ID3D11Device_GetFeatureLevel)(object);
+@@ -443,5 +469,5 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
+-   if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW) {
++   if (type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW) {
+       ID3D11Resource *texture = NULL;
+       D3D11_RENDER_TARGET_VIEW_DESC desc;
+@@ -453,8 +479,17 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+           records[record->parent - 1].type != NPT_OBJECT_TYPE_ID3D11TEXTURE2D)
+          return false;
+-      NPT_D3D11_METHOD(object, ID3D11RenderTargetView_GetDesc)(object, &desc);
+-      if (desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || desc.Texture2D.MipSlice)
+-         return false;
+-      record->data.view_format = desc.Format;
++      if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1) {
++         D3D11_RENDER_TARGET_VIEW_DESC1 extended;
++         NPT_D3D11_METHOD(object, ID3D11RenderTargetView1_GetDesc1)(object, &extended);
++         if (extended.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D ||
++             extended.Texture2D.MipSlice || extended.Texture2D.PlaneSlice)
++            return false;
++         record->data.view_format = extended.Format;
++      } else {
++         NPT_D3D11_METHOD(object, ID3D11RenderTargetView_GetDesc)(object, &desc);
++         if (desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || desc.Texture2D.MipSlice)
++            return false;
++         record->data.view_format = desc.Format;
++      }
+       return true;
+    }
+@@ -466,5 +501,5 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+       npt_com_release(device);
+    if (!record->parent || record->parent >= index ||
+-       records[record->parent - 1].type != NPT_OBJECT_TYPE_ID3D11DEVICE)
++       npt_d3d11_base_type(records[record->parent - 1].type) != NPT_OBJECT_TYPE_ID3D11DEVICE)
+       return false;
+ 
+@@ -650,4 +685,15 @@ npt_d3d11_fixed_create(uint32_t type, ID3D11Device *device,
+ }
+ 
++static void *
++npt_d3d11_restore_interface(void *object, const GUID *iid)
++{
++   void *extended = NULL;
++   if (!object)
++      return NULL;
++   HRESULT result = npt_com_query_interface(object, iid, &extended);
++   npt_com_release(object);
++   return NPT_FAILED(result) ? NULL : extended;
++}
++
+ static void *
+ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+@@ -655,5 +701,5 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+ {
+    void *parent = record->parent ? objects[record->parent - 1] : NULL;
+-   switch (record->type) {
++   switch (npt_d3d11_base_type(record->type)) {
+    case NPT_OBJECT_TYPE_ID3D11DEVICE: {
+       const struct npt_d3d_library *lib = npt_renderer_get_library();
+@@ -663,5 +709,6 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+             record->data.device.flags, &level, 1, D3D11_SDK_VERSION, &device, NULL, NULL)))
+          return NULL;
+-      return device;
++      return record->type == NPT_OBJECT_TYPE_ID3D11DEVICE3 ?
++         npt_d3d11_restore_interface(device, &NPT_IID_ID3D11Device3) : device;
+    }
+    case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT: {
+@@ -672,5 +719,6 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       NPT_D3D11_METHOD(parent, ID3D11Device_GetImmediateContext)(parent, &immediate);
+       *offset += size;
+-      return immediate;
++      return record->type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3 ?
++         npt_d3d11_restore_interface(immediate, &NPT_IID_ID3D11DeviceContext3) : immediate;
+    }
+    case NPT_OBJECT_TYPE_ID3D11VERTEXSHADER: {
+@@ -739,4 +787,17 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       if (!device)
+          return NULL;
++      if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1) {
++         void *device3 = npt_d3d11_restore_interface(device, &NPT_IID_ID3D11Device3);
++         if (!device3)
++            return NULL;
++         const D3D11_RENDER_TARGET_VIEW_DESC1 desc = {
++            .Format = record->data.view_format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
++         };
++         ID3D11RenderTargetView1 *view1 = NULL;
++         const HRESULT hr = NPT_D3D11_METHOD(device3, ID3D11Device3_CreateRenderTargetView1)(
++            device3, parent, &desc, &view1);
++         npt_com_release(device3);
++         return NPT_FAILED(hr) ? NULL : view1;
++      }
+       const D3D11_RENDER_TARGET_VIEW_DESC desc = {
+          .Format = record->data.view_format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
+@@ -770,9 +831,11 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       if (r->primary != i) {
+          const struct npt_d3d11_record *primary = &records[r->primary - 1];
+-         if (primary->primary != r->primary || primary->type != r->type || r->parent)
++         if (primary->primary != r->primary ||
++             !npt_d3d11_alias_supported(primary->type, r->type) || r->parent)
+             goto done;
+          continue;
+       }
+-      switch (r->type) {
++      const uint32_t base_type = npt_d3d11_base_type(r->type);
++      switch (base_type) {
+       case NPT_OBJECT_TYPE_ID3D11DEVICE:
+          if (r->parent)
+@@ -791,7 +854,8 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1:
+       case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
+-         const uint32_t type = r->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ?
++         const uint32_t type = base_type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ?
+             NPT_OBJECT_TYPE_ID3D11TEXTURE2D : NPT_OBJECT_TYPE_ID3D11DEVICE;
+-         if (!r->parent || r->parent >= i || records[r->parent - 1].type != type ||
++         if (!r->parent || r->parent >= i ||
++             npt_d3d11_base_type(records[r->parent - 1].type) != type ||
+              records[r->parent - 1].primary != r->parent)
+             goto done;
+@@ -827,5 +891,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+          shader_bytes += size;
+       }
+-      if (r->type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT) {
++      if (base_type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT) {
+          if (r->data.pipeline.viewports > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE ||
+              r->data.pipeline.scissors > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE ||
+@@ -844,5 +908,6 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+             if (!view)
+                continue;
+-            if (view > count || records[view - 1].type != NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ||
++            if (view > count ||
++                npt_d3d11_base_type(records[view - 1].type) != NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ||
+                 records[view - 1].primary != view)
+                goto done;
+@@ -939,5 +1004,5 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+    for (uint32_t i = 0; i < count; i++) {
+       const struct npt_d3d11_record *r = &records[i];
+-      if (r->primary != i + 1 || r->type != NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT)
++      if (r->primary != i + 1 || npt_d3d11_base_type(r->type) != NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT)
+          continue;
+       ID3D11DeviceContext *context = objects[i];
+@@ -1026,5 +1091,5 @@ npt_d3d11_free_plan(struct npt_d3d11_restore_plan *plan, bool published)
+          const struct npt_d3d11_record *r = &plan->records[i];
+          if (plan->objects[i] && r->primary == i + 1 &&
+-             r->type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT)
++             npt_d3d11_base_type(r->type) == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT)
+             NPT_D3D11_METHOD(plan->objects[i], ID3D11DeviceContext_ClearState)(plan->objects[i]);
+       }
+@@ -1094,5 +1159,6 @@ npt_d3d11_prepare(struct npt_context *ctx, struct npt_resource *blob,
+       if (r->primary != i + 1 || (r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D &&
+                                   r->data.texture.imported) ||
+-          (r->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW && !plan->objects[r->parent - 1]))
++          (npt_d3d11_base_type(r->type) == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW &&
++           !plan->objects[r->parent - 1]))
+          continue;
+       plan->payloads[i] = plan->bytes + offset;
+@@ -1190,6 +1256,13 @@ npt_d3d11_finish(struct npt_context *ctx, struct npt_d3d11_restore_plan *plan)
+       const struct npt_d3d11_record *r = &plan->records[i];
+       if (r->primary != i + 1) {
+-         plan->objects[i] = plan->objects[r->primary - 1];
+-         npt_com_add_ref(plan->objects[i]);
++         void *primary = plan->objects[r->primary - 1];
++         if (r->type == plan->records[r->primary - 1].type) {
++            plan->objects[i] = primary;
++            npt_com_add_ref(primary);
++         } else {
++            const GUID *iid = npt_iid_from_object_type(r->type);
++            if (!iid || NPT_FAILED(npt_com_query_interface(primary, iid, &plan->objects[i])))
++               return false;
++         }
+       } else if (r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D) {
+          plan->objects[i] = npt_d3d11_restore_import(ctx, plan->objects[r->parent - 1], r,
+@@ -1208,5 +1281,7 @@ npt_d3d11_finish(struct npt_context *ctx, struct npt_d3d11_restore_plan *plan)
+       const struct npt_d3d11_record *r = &plan->records[inserted];
+       void *obj = plan->objects[inserted];
+-      if (!npt_object_insert_locked(ctx, r->id, obj, npt_object_identity_of(obj), r->type))
++      /* A QI result joins the primary's identity just as in live dispatch. */
++      void *identity = npt_object_identity_of(plan->objects[r->primary - 1]);
++      if (!npt_object_insert_locked(ctx, r->id, obj, identity, r->type))
+          goto fail;
+    }
+@@ -1267,5 +1342,5 @@ npt_d3d11_quiesce(struct npt_context *ctx)
+       struct hash_entry *primary = _mesa_hash_table_search(ctx->object_table, &ident->primary_id);
+       const struct npt_object *obj = primary ? primary->data : NULL;
+-      if (!obj || obj->type != NPT_OBJECT_TYPE_ID3D11DEVICE)
++      if (!obj || npt_d3d11_base_type(obj->type) != NPT_OBJECT_TYPE_ID3D11DEVICE)
+          continue;
+       ID3D11Device *device = obj->host_ptr;
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 47b9e8b..3709b81 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 6u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 7u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob

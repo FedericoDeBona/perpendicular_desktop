@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa delle interfacce Direct3D estese
+
+- **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-interfaces.patch) porta il grafo D3D11 alla versione 7, con Device3, Context3, RenderTargetView1 e i due riferimenti video alle identità esistenti. QEMU `181133db…`, renderer `6f168013…`, server `7b09433d…`.
+- **Prova mirata, PASS circoscritto.** Nel worker nuovo Device3 restituisce l’identità originale di Context3. Il renderer ricrea la vista e i due riferimenti video e può acquisire di nuovo il grafo di dieci oggetti dopo un nuovo draw.
+- **Copia Windows, ripresa NON SUPERATA.** Due build intermedie identificano i riferimenti VideoDevice e VideoContext che mancavano al contesto 61. La candidata finale supera entrambi e raggiunge 90 oggetti enumerati su 103. Con Secure Boot, il documento non salvato e il programma D3D11 attivi, il salvataggio fallisce in 14,275 s sul grafo ancora incompleto. Mancano buffer, input layout e viste shader resource. Ricevute e log locali in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Ripresa degli stati di rendering Direct3D
 
 - **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-fixed-state.patch) porta il grafo D3D11 alla versione 6. QEMU `bce0e2cf…`, renderer `97c4d9bd…`, server `68531fe6…`. Il grafo conserva i descrittori di blend, rasterizzazione e profondità/stencil, i binding del contesto, il fattore di blend, la maschera dei campioni e il riferimento stencil.

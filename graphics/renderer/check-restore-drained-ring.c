@@ -15,7 +15,7 @@ enum {
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
    checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
-   sampler_id = 51, sampler_slot = 5, rasterizer_id = 53,
+   sampler_id = 51, sampler_slot = 5, rasterizer_id = 53, video_device_id = 55, video_context_id = 59,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -570,6 +570,70 @@ release_object(uint64_t id)
    submit(&release, sizeof(release));
 }
 
+static void
+expect_interface_reply(uint8_t *bytes, void *request, size_t size,
+                       uint64_t id, uint64_t primary, unsigned type)
+{
+   const uint32_t offset = control_offset + reply_size;
+   struct npt_cmd_set_reply_stream stream = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                            NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+         .cmd_size = sizeof(stream),
+      },
+      .res_id = resource_id, .offset = offset, .size = reply_size,
+   };
+   memset(bytes + offset, 0, reply_size);
+   submit(&stream, sizeof(stream));
+   submit(request, size);
+   for (unsigned i = 0; i < 500; ++i) {
+      struct npt_cmd_com_query_interface_reply reply;
+      memcpy(&reply, bytes + offset, sizeof(reply));
+      if (!reply.header.cmd_return && reply.ref.id == id &&
+          reply.ref.primary_id == primary && reply.ref.type == type)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Object %llu did not return interface type %u\n",
+           (unsigned long long)id, type);
+   exit(35);
+}
+
+static void
+request_interface(uint8_t *bytes, uint64_t primary, uint64_t id, const GUID *iid, unsigned type)
+{
+   struct npt_cmd_com_query_interface query = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_COM,
+                                            NPT_TRANSPORT_COM_QUERY_INTERFACE),
+         .cmd_flags = NPT_CMD_FLAG_REPLY, .object_id = primary, .cmd_size = sizeof(query),
+      },
+      .iid = *iid, .guest_id = id == primary ? id + 100 : id,
+   };
+   expect_interface_reply(bytes, &query, sizeof(query), id, primary, type);
+   if (id == primary)
+      release_object(id);
+}
+
+static void
+expect_device3_context(uint8_t *bytes)
+{
+   struct {
+      struct npt_command_header header;
+      uint64_t requested_id;
+   } get = {
+      .header = {
+         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device3,
+                                 NPT_METHOD_ID3D11Device3_GetImmediateContext3),
+         .cmd_flags = NPT_CMD_FLAG_REPLY, .object_id = device_id, .cmd_size = sizeof(get),
+      },
+      .requested_id = immediate_id + 100,
+   };
+   expect_interface_reply(bytes, &get, sizeof(get), immediate_id, immediate_id,
+                          NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3);
+   release_object(immediate_id);
+}
+
 struct texture_update {
    struct npt_cmd_resource_update command;
    uint32_t texels[texel_count];
@@ -739,6 +803,16 @@ int main(int argc, char **argv)
       if (graph) {
          create_bound_target();
          if (draw) {
+            request_interface(bytes, device_id, device_id, &NPT_IID_ID3D11Device3,
+                              NPT_OBJECT_TYPE_ID3D11DEVICE3);
+            request_interface(bytes, immediate_id, immediate_id, &NPT_IID_ID3D11DeviceContext3,
+                              NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT3);
+            request_interface(bytes, view_id, view_id, &NPT_IID_ID3D11RenderTargetView1,
+                              NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW1);
+            request_interface(bytes, device_id, video_device_id, &NPT_IID_ID3D11VideoDevice,
+                              NPT_OBJECT_TYPE_ID3D11VIDEODEVICE);
+            request_interface(bytes, immediate_id, video_context_id, &NPT_IID_ID3D11VideoContext,
+                              NPT_OBJECT_TYPE_ID3D11VIDEOCONTEXT);
             create_bound_sampler();
             create_bound_rasterizer();
             create_draw_pipeline(argv[3], argv[4]);
@@ -838,7 +912,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 8 : 4) ||
+         if (state.graph.object_count != (draw ? 10 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes))
             return 23;
          memcpy(state.graph_bytes, graph_memory, state.graph.state_size);
@@ -888,6 +962,7 @@ int main(int argc, char **argv)
          release_object(view_id);
          expect_bound_target(bytes);
          if (draw) {
+            expect_device3_context(bytes);
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
          }
@@ -963,10 +1038,11 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 8 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 10 || state.graph.state_size != original_size)
                return 32;
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
             puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
+            puts("draw-restore: Device3 returned the original immediate Context3 identity");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }

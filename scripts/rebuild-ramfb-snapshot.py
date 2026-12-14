@@ -117,7 +117,8 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
                'capture-neptune-rings.patch', 'checkpoint-d3d11-targets.patch',
                'checkpoint-d3d11-draw.patch', 'checkpoint-d3d11-shared.patch',
                'checkpoint-d3d11-aliases.patch', 'checkpoint-d3d11-diagnostics.patch',
-               'checkpoint-d3d11-samplers.patch', 'checkpoint-d3d11-fixed-state.patch')
+               'checkpoint-d3d11-samplers.patch', 'checkpoint-d3d11-fixed-state.patch',
+               'checkpoint-d3d11-interfaces.patch')
     expected_patches = {name: digest(REPO / 'graphics/renderer' / name) for name in patches}
     if (receipt['d3d11_state_version'] != pins['rendererGraphVersion'] or
             receipt['verified_draw_fixture'] != renderer_pins['shader_fixture'] or
