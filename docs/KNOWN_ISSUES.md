@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — gli input layout superano l’enumerazione Windows.** La candidata riprende il layout e il binding nel nuovo worker. Il contesto 61 supera l’inventario dei 103 oggetti e rifiuta la cattura della vista shader resource 99, tipo 102. Prossimo passo, misurare il layout della vista e la risorsa su cui è aperta. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-degli-input-layout-direct3d)
+
 **14 dicembre — viste degli shader riprese nella prova mirata.** La candidata ricrea la vista 2D sullo stesso oggetto texture e la ricollega allo slot originale. Il contesto Windows 61 passa da 98 a 100 oggetti enumerati su 103. Restano i tre input layout osservati. Prossimo passo, registrare il descrittore e la firma dello shader quando nasce il layout. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-viste-degli-shader-direct3d)
 
 **14 dicembre — buffer Direct3D ripresi nella prova mirata.** La candidata ricrea i descrittori e i byte dei buffer e riprende i binding. Il contesto Windows 61 passa da 90 a 98 oggetti enumerati su 103, includendo gli 8 buffer osservati. Restano 3 input layout e 2 viste shader resource nello stesso contesto. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-dei-buffer-direct3d)

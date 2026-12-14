@@ -18,7 +18,7 @@ enum {
    view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
    sampler_id = 51, sampler_slot = 5, rasterizer_id = 53, video_device_id = 55, video_context_id = 59,
    buffer_id = 57, constant_slot = 3,
-   sample_texture_id = 61, shader_view_id = 63, shader_view_slot = 6,
+   sample_texture_id = 61, shader_view_id = 63, shader_view_slot = 6, input_layout_id = 65,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -763,6 +763,70 @@ create_bound_shader_view(uint8_t *bytes)
 }
 
 static void
+create_bound_input_layout(const char *vertex)
+{
+   uint64_t words[512] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   static const char semantic[12] = "POSITION";
+   append64(&cursor, 1);
+   append64(&cursor, sizeof("POSITION"));
+   memcpy(cursor, semantic, sizeof(semantic));
+   cursor += sizeof(semantic);
+   append32(&cursor, 0); /* semantic index */
+   append32(&cursor, DXGI_FORMAT_R32G32B32_FLOAT);
+   append32(&cursor, 0); /* input slot */
+   append32(&cursor, 0); /* byte offset */
+   append32(&cursor, D3D11_INPUT_PER_VERTEX_DATA);
+   append32(&cursor, 0); /* instance step rate */
+   append32(&cursor, 1); /* element count */
+   uint8_t *count = cursor;
+   cursor += sizeof(uint64_t);
+   FILE *file = fopen(vertex, "rb");
+   if (!file)
+      exit(30);
+   const size_t size = fread(cursor, 1, sizeof(words) - (cursor - base) - 2 * sizeof(uint64_t), file);
+   if (ferror(file) || !feof(file) || fclose(file) || !size || size % 4)
+      exit(31);
+   append64(&count, size);
+   cursor += size;
+   append64(&cursor, size);
+   append64(&cursor, input_layout_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateInputLayout),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+
+   cursor = base + sizeof(*header);
+   append64(&cursor, input_layout_id);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(IASetInputLayout), .object_id = immediate_id,
+      .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+expect_input_layout(uint8_t *bytes)
+{
+   struct {
+      struct npt_command_header header;
+      uint64_t requested_id;
+   } get = {
+      .header = {
+         .cmd_type = CONTEXT_CMD(IAGetInputLayout), .cmd_flags = NPT_CMD_FLAG_REPLY,
+         .object_id = immediate_id, .cmd_size = sizeof(get),
+      },
+      .requested_id = input_layout_id + 100,
+   };
+   expect_interface_reply(bytes, &get, sizeof(get), 0,
+                          input_layout_id, input_layout_id, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT);
+   release_object(input_layout_id);
+}
+
+static void
 expect_shader_view(uint8_t *bytes)
 {
    uint64_t words[8] = {0};
@@ -965,6 +1029,7 @@ int main(int argc, char **argv)
             create_bound_buffer();
             create_bound_sampler();
             create_bound_rasterizer();
+            create_bound_input_layout(argv[3]);
             create_draw_pipeline(argv[3], argv[4]);
          }
          expect_bound_target(bytes); /* hold a second registration of view_id */
@@ -1062,7 +1127,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 13 : 4) ||
+         if (state.graph.object_count != (draw ? 14 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes)) {
             fprintf(stderr, "Captured %u graph objects in %llu bytes\n",
                     state.graph.object_count, (unsigned long long)state.graph.state_size);
@@ -1118,6 +1183,7 @@ int main(int argc, char **argv)
             expect_device3_context(bytes);
             expect_constant_buffer(bytes);
             expect_shader_view(bytes);
+            expect_input_layout(bytes);
             expect_bound_sampler(bytes);
             expect_bound_rasterizer(bytes);
          }
@@ -1193,7 +1259,7 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 13 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 14 || state.graph.state_size != original_size)
                return 32;
             expect_buffer_bytes(graph_memory, state.graph.state_size);
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
@@ -1201,6 +1267,7 @@ int main(int argc, char **argv)
             puts("draw-restore: Device3 returned the original immediate Context3 identity");
             puts("draw-restore: constant buffer binding and bytes survived in the resumed worker");
             puts("draw-restore: original shader resource view identity survived in its pixel stage slot");
+            puts("draw-restore: original input layout identity survived in its assembler binding");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }

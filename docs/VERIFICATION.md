@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa degli input layout Direct3D
+
+- **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-input-layout.patch) porta il grafo D3D11 alla versione 10 e registra descrittori e firma di input al momento della creazione. QEMU `8a90958d…`, renderer `fb28aa01…`, server `4f3a3583…`.
+- **Prova mirata, PASS circoscritto.** Il worker ricreato restituisce lo stesso ID dal getter dell’input layout. Il draw sulla coda ripresa cambia i pixel attesi e la cattura successiva conserva il grafo.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot, il documento di prova non salvato e il programma D3D11 attivi, il contesto 61 supera l’enumerazione di 103 oggetti. La cattura rifiuta l’oggetto 99, una vista `ID3D11ShaderResourceView1`, in 14,368 s. La verifica del suo backing e del suo descrittore resta aperta. Ricevute e log essenziali conservati localmente in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Ripresa delle viste degli shader Direct3D
 
 - **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-shader-views.patch) porta il grafo D3D11 alla versione 9 con viste 2D e binding delle shader resource nei sei stadi. QEMU `011ecb41…`, renderer `1d2ff0f7…`, server `72410b6c…`.

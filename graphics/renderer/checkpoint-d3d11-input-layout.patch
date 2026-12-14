@@ -1,0 +1,405 @@
+diff --git a/src/neptune/npt_context.c b/src/neptune/npt_context.c
+index acc5147..4867264 100644
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -184,6 +184,6 @@ struct npt_identity {
+    uint32_t count;
+    uint32_t cap;
+-   void *shader_bytecode;
+-   size_t shader_size;
++   void *creation_data;
++   size_t creation_size;
+    uint32_t checkpoint_import;
+    uint64_t checkpoint_import_generation;
+@@ -252,11 +252,11 @@ npt_identity_add_locked(struct npt_context *ctx, void *unknown, uint64_t id)
+  * checkpoint eligibility only; the original renderer object remains usable. */
+ static bool
+-npt_identity_save_shader_locked(struct npt_context *ctx, void *unknown,
++npt_identity_save_creation_locked(struct npt_context *ctx, void *unknown,
+                                 const void *bytecode, size_t size)
+ {
+    struct npt_identity *identity = npt_identity_find_locked(ctx, unknown);
+-   if (!identity || identity->shader_bytecode || !bytecode || !size ||
++   if (!identity || identity->creation_data || !bytecode || !size ||
+        size > NPT_D3D11_MAX_SHADER_BYTES ||
+-       size > NPT_D3D11_MAX_CONTEXT_SHADER_BYTES - ctx->checkpoint_shader_bytes)
++       size > NPT_D3D11_MAX_CONTEXT_SHADER_BYTES - ctx->checkpoint_creation_bytes)
+       return false;
+    void *copy = malloc(size);
+@@ -264,7 +264,7 @@ npt_identity_save_shader_locked(struct npt_context *ctx, void *unknown,
+       return false;
+    memcpy(copy, bytecode, size);
+-   identity->shader_bytecode = copy;
+-   identity->shader_size = size;
+-   ctx->checkpoint_shader_bytes += size;
++   identity->creation_data = copy;
++   identity->creation_size = size;
++   ctx->checkpoint_creation_bytes += size;
+    return true;
+ }
+@@ -309,6 +309,6 @@ static void
+ npt_identity_free(struct npt_context *ctx, struct npt_identity *identity)
+ {
+-   ctx->checkpoint_shader_bytes -= identity->shader_size;
+-   free(identity->shader_bytecode);
++   ctx->checkpoint_creation_bytes -= identity->creation_size;
++   free(identity->creation_data);
+    free(identity->ids);
+    free(identity);
+@@ -469,5 +469,5 @@ npt_context_register_object(struct npt_context *ctx,
+ 
+ void
+-npt_context_record_d3d11_shader(struct npt_context *ctx, uint64_t id,
++npt_context_record_d3d11_creation(struct npt_context *ctx, uint64_t id,
+                                void *obj, npt_object_type type,
+                                const void *bytecode, size_t size)
+@@ -482,8 +482,59 @@ npt_context_record_d3d11_shader(struct npt_context *ctx, uint64_t id,
+    if (!_mesa_hash_table_search(ctx->object_table, &id) &&
+        npt_object_insert_locked(ctx, id, obj, identity, type))
+-      npt_identity_save_shader_locked(ctx, identity, bytecode, size);
++      npt_identity_save_creation_locked(ctx, identity, bytecode, size);
+    mtx_unlock(&ctx->object_mutex);
+ }
+ 
++struct npt_input_layout_header {
++   uint32_t count, signature_size;
++};
++
++struct npt_input_layout_element {
++   char semantic[256];
++   uint32_t index, format, slot, offset, classification, step_rate;
++};
++
++void
++npt_context_record_d3d11_input_layout(struct npt_context *ctx, uint64_t id, void *obj,
++                                     const D3D11_INPUT_ELEMENT_DESC *elements, uint32_t count,
++                                     const void *signature, size_t signature_size)
++{
++   if (!npt_checkpoint_metadata_enabled() || !id || !obj || !elements ||
++       count > D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT || !signature ||
++       !signature_size || signature_size > NPT_D3D11_MAX_SHADER_BYTES)
++      return;
++
++   const size_t element_bytes = (size_t)count * sizeof(struct npt_input_layout_element);
++   const size_t size = sizeof(struct npt_input_layout_header) + element_bytes + signature_size;
++   if (size > NPT_D3D11_MAX_SHADER_BYTES)
++      return;
++   struct npt_input_layout_header *copy = calloc(1, size);
++   if (!copy)
++      return;
++   copy->count = count;
++   copy->signature_size = signature_size;
++   struct npt_input_layout_element *data = (void *)(copy + 1);
++   for (uint32_t i = 0; i < count; i++) {
++      const D3D11_INPUT_ELEMENT_DESC *element = &elements[i];
++      const size_t length = element->SemanticName ?
++         strnlen(element->SemanticName, sizeof(data[i].semantic)) : sizeof(data[i].semantic);
++      if (length == sizeof(data[i].semantic)) {
++         free(copy);
++         return;
++      }
++      memcpy(data[i].semantic, element->SemanticName, length + 1);
++      data[i].index = element->SemanticIndex;
++      data[i].format = element->Format;
++      data[i].slot = element->InputSlot;
++      data[i].offset = element->AlignedByteOffset;
++      data[i].classification = element->InputSlotClass;
++      data[i].step_rate = element->InstanceDataStepRate;
++   }
++   memcpy((uint8_t *)data + element_bytes, signature, signature_size);
++   npt_context_record_d3d11_creation(ctx, id, obj, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT,
++                                     copy, size);
++   free(copy);
++}
++
+ bool
+ npt_context_restore_object(struct npt_context *ctx, uint64_t id, void *obj,
+diff --git a/src/neptune/npt_context.h b/src/neptune/npt_context.h
+index e2512e6..7c8fd42 100644
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -242,5 +242,5 @@ struct npt_context {
+ 
+    atomic_bool checkpoint_rings_held;
+-   size_t checkpoint_shader_bytes; /* guarded by object_mutex */
++   size_t checkpoint_creation_bytes; /* guarded by object_mutex */
+    struct npt_d3d11_restore_plan *checkpoint_restore;
+    uint64_t checkpoint_next_texture; /* guarded by object_mutex */
+@@ -433,5 +433,10 @@ npt_context_register_object(struct npt_context *ctx,
+ 
+ void
+-npt_context_record_d3d11_shader(struct npt_context *ctx, uint64_t id,
++npt_context_record_d3d11_input_layout(struct npt_context *ctx, uint64_t id, void *obj,
++                                     const D3D11_INPUT_ELEMENT_DESC *elements, uint32_t count,
++                                     const void *signature, size_t signature_size);
++
++void
++npt_context_record_d3d11_creation(struct npt_context *ctx, uint64_t id,
+                                void *obj, npt_object_type type,
+                                const void *bytecode, size_t size);
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 0d5e6e1..8a737c4 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -29,5 +29,5 @@ struct npt_d3d11_record {
+          uint32_t vertex_shader, pixel_shader, topology, viewports, scissors;
+       } pipeline;
+-      uint32_t shader_bytes;
++      uint32_t creation_bytes;
+       D3D11_BUFFER_DESC buffer;
+       struct {
+@@ -46,5 +46,5 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW, NPT_OBJECT_TYPE_ID3D11SHADERRESOURCEVIEW1,
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+-   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11BUFFER,
++   NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE, NPT_OBJECT_TYPE_ID3D11BUFFER, NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT,
+    NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE,
+    NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE, NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1,
+@@ -74,8 +74,9 @@ npt_d3d11_is_texture_view(uint32_t type)
+ 
+ static bool
+-npt_d3d11_is_shader(uint32_t type)
++npt_d3d11_has_creation_data(uint32_t type)
+ {
+    return type == NPT_OBJECT_TYPE_ID3D11VERTEXSHADER ||
+-          type == NPT_OBJECT_TYPE_ID3D11PIXELSHADER;
++          type == NPT_OBJECT_TYPE_ID3D11PIXELSHADER ||
++          type == NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT;
+ }
+ 
+@@ -204,5 +205,5 @@ struct npt_d3d11_buffer_bindings {
+    UINT stride[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    UINT offset[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+-   uint32_t index, index_format, index_offset, ranges;
++   uint32_t index, index_format, index_offset, ranges, input_layout;
+    struct {
+       uint32_t ids[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
+@@ -289,4 +290,10 @@ npt_d3d11_capture_buffer_bindings(struct hash_table *indices, ID3D11DeviceContex
+    ID3D11Buffer *vertex[ARRAY_SIZE(bindings->vertex)] = {0}, *index = NULL;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
++   ID3D11InputLayout *layout = NULL;
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_IAGetInputLayout)(context, &layout);
++   bindings->input_layout = npt_d3d11_saved_index(indices, layout);
++   bool layout_ok = !layout || bindings->input_layout;
++   if (layout)
++      npt_com_release(layout);
+    NPT_D3D11_METHOD(context, ID3D11DeviceContext_IAGetVertexBuffers)(
+       context, 0, ARRAY_SIZE(vertex), vertex, bindings->stride, bindings->offset);
+@@ -295,5 +302,5 @@ npt_d3d11_capture_buffer_bindings(struct hash_table *indices, ID3D11DeviceContex
+    bindings->index_format = format;
+    bool ok = npt_d3d11_capture_buffer_ids(indices, bindings->vertex, vertex, ARRAY_SIZE(vertex));
+-   ok = npt_d3d11_capture_buffer_ids(indices, &bindings->index, &index, 1) && ok;
++   ok = npt_d3d11_capture_buffer_ids(indices, &bindings->index, &index, 1) && ok && layout_ok;
+ 
+    void *context1 = NULL;
+@@ -723,11 +730,11 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
+-   if (npt_d3d11_is_shader(record->type)) {
++   if (npt_d3d11_has_creation_data(record->type)) {
+       struct npt_identity *identity = npt_identity_find_locked(ctx, npt_object_identity_of(object));
+-      if (!identity || !identity->shader_bytecode || !identity->shader_size)
++      if (!identity || !identity->creation_data || !identity->creation_size)
+          return false;
+-      record->data.shader_bytes = identity->shader_size;
++      record->data.creation_bytes = identity->creation_size;
+       return npt_d3d11_write_payload(pixels, capacity, byte_count,
+-                                     identity->shader_bytecode, identity->shader_size);
++                                     identity->creation_data, identity->creation_size);
+    }
+ 
+@@ -918,4 +925,64 @@ npt_d3d11_restore_shader_view(const struct npt_d3d11_record *record, ID3D11Resou
+ }
+ 
++static bool
++npt_d3d11_validate_signature(const uint8_t *signature, size_t size)
++{
++   /* DXMT parses the DXBC container to find the input signature. Keep all
++    * declared chunks inside the available bytes before supplying it. */
++   if (size < 32 || memcmp(signature, "DXBC", 4))
++      return false;
++   uint32_t length, count;
++   memcpy(&length, signature + 24, sizeof(length));
++   memcpy(&count, signature + 28, sizeof(count));
++   if (length != size || count > (size - 32) / sizeof(uint32_t))
++      return false;
++   for (uint32_t i = 0; i < count; i++) {
++      uint32_t offset, chunk;
++      memcpy(&offset, signature + 32 + i * sizeof(offset), sizeof(offset));
++      if (offset > size - 8)
++         return false;
++      memcpy(&chunk, signature + offset + 4, sizeof(chunk));
++      if (chunk > size - offset - 8)
++         return false;
++   }
++   return true;
++}
++
++static void *
++npt_d3d11_restore_input_layout(ID3D11Device *device, const uint8_t *payload, size_t size)
++{
++   struct npt_input_layout_header h;
++   if (size < sizeof(h))
++      return NULL;
++   memcpy(&h, payload, sizeof(h));
++   D3D11_INPUT_ELEMENT_DESC elements[D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT] = {0};
++   const size_t element_bytes = (size_t)h.count * sizeof(struct npt_input_layout_element);
++   if (h.count > ARRAY_SIZE(elements) || element_bytes > size - sizeof(h) ||
++       h.signature_size != size - sizeof(h) - element_bytes)
++      return NULL;
++   const uint8_t *data = payload + sizeof(h);
++   const uint8_t *signature = data + element_bytes;
++   if (!npt_d3d11_validate_signature(signature, h.signature_size))
++      return NULL;
++   for (uint32_t i = 0; i < h.count; i++) {
++      struct npt_input_layout_element element;
++      memcpy(&element, data + i * sizeof(element), sizeof(element));
++      if (!memchr(element.semantic, 0, sizeof(element.semantic)) ||
++          element.slot >= D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT ||
++          element.classification > D3D11_INPUT_PER_INSTANCE_DATA)
++         return NULL;
++      elements[i] = (D3D11_INPUT_ELEMENT_DESC){
++         .SemanticName = (const char *)(data + i * sizeof(element)),
++         .SemanticIndex = element.index, .Format = element.format,
++         .InputSlot = element.slot, .AlignedByteOffset = element.offset,
++         .InputSlotClass = element.classification, .InstanceDataStepRate = element.step_rate,
++      };
++   }
++   ID3D11InputLayout *layout = NULL;
++   const HRESULT hr = NPT_D3D11_METHOD(device, ID3D11Device_CreateInputLayout)(
++      device, elements, h.count, signature, h.signature_size, &layout);
++   return NPT_FAILED(hr) ? NULL : layout;
++}
++
+ static void *
+ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+@@ -944,6 +1011,15 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+          npt_d3d11_restore_interface(immediate, &NPT_IID_ID3D11DeviceContext3) : immediate;
+    }
++   case NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT: {
++      const size_t size = record->data.creation_bytes;
++      if (size > capacity - *offset)
++         return NULL;
++      void *layout = npt_d3d11_restore_input_layout(parent, pixels + *offset, size);
++      if (layout)
++         *offset += size;
++      return layout;
++   }
+    case NPT_OBJECT_TYPE_ID3D11VERTEXSHADER: {
+-      const size_t size = record->data.shader_bytes;
++      const size_t size = record->data.creation_bytes;
+       ID3D11VertexShader *shader = NULL;
+       if (size > capacity - *offset || memcmp(pixels + *offset, "DXBC", 4) ||
+@@ -995,5 +1071,5 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+    }
+    case NPT_OBJECT_TYPE_ID3D11PIXELSHADER: {
+-      const size_t size = record->data.shader_bytes;
++      const size_t size = record->data.creation_bytes;
+       ID3D11PixelShader *shader = NULL;
+       if (size > capacity - *offset || memcmp(pixels + *offset, "DXBC", 4) ||
+@@ -1056,5 +1132,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       return false;
+    uint32_t refs = 0;
+-   size_t shader_bytes = 0;
++   size_t creation_bytes = 0;
+    bool ok = false;
+    for (uint32_t i = 1; i <= count; i++) {
+@@ -1084,4 +1160,5 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE:
+       case NPT_OBJECT_TYPE_ID3D11BUFFER:
++      case NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT:
+       case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE:
+       case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE:
+@@ -1122,10 +1199,10 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+          }
+       }
+-      if (npt_d3d11_is_shader(r->type)) {
+-         const uint32_t size = r->data.shader_bytes;
++      if (npt_d3d11_has_creation_data(r->type)) {
++         const uint32_t size = r->data.creation_bytes;
+          if (size < 4 || size > NPT_D3D11_MAX_SHADER_BYTES ||
+-             size > NPT_D3D11_MAX_CONTEXT_SHADER_BYTES - shader_bytes)
++             size > NPT_D3D11_MAX_CONTEXT_SHADER_BYTES - creation_bytes)
+             goto done;
+-         shader_bytes += size;
++         creation_bytes += size;
+       }
+       if (base_type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT) {
+@@ -1286,4 +1363,14 @@ npt_d3d11_restore_buffer_bindings(const struct npt_d3d11_record *records, void *
+       }
+    }
++   ID3D11InputLayout *layout = NULL;
++   if (b.input_layout) {
++      uint32_t id = b.input_layout;
++      if (id > count || records[id - 1].primary != id ||
++          records[id - 1].type != NPT_OBJECT_TYPE_ID3D11INPUTLAYOUT ||
++          records[id - 1].parent != device)
++         return false;
++      layout = objects[id - 1];
++   }
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_IASetInputLayout)(context, layout);
+    void *context1 = NULL;
+    if (b.ranges && (NPT_FAILED(npt_com_query_interface(context, &NPT_IID_ID3D11DeviceContext1,
+@@ -1639,7 +1726,7 @@ npt_d3d11_finish(struct npt_context *ctx, struct npt_d3d11_restore_plan *plan)
+       if (r->primary != i + 1)
+          continue;
+-      if (npt_d3d11_is_shader(r->type) &&
+-          !npt_identity_save_shader_locked(ctx, npt_object_identity_of(plan->objects[i]),
+-                                           plan->payloads[i], r->data.shader_bytes))
++      if (npt_d3d11_has_creation_data(r->type) &&
++          !npt_identity_save_creation_locked(ctx, npt_object_identity_of(plan->objects[i]),
++                                           plan->payloads[i], r->data.creation_bytes))
+          goto fail;
+       if (r->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D && plan->cookies[i]) {
+diff --git a/src/neptune/npt_overrides_shared_handle.c b/src/neptune/npt_overrides_shared_handle.c
+index e13ddf6..5e30ab2 100644
+--- a/src/neptune/npt_overrides_shared_handle.c
++++ b/src/neptune/npt_overrides_shared_handle.c
+@@ -141,5 +141,5 @@ record_ID3D11Device_CreateVertexShader(
+                                args->pClassLinkage, args->ppVertexShader);
+    if (NPT_SUCCEEDED(hr) && args->ppVertexShader && !args->pClassLinkage)
+-      npt_context_record_d3d11_shader(npt_context_from_dispatch(dispatch),
++      npt_context_record_d3d11_creation(npt_context_from_dispatch(dispatch),
+          args->_guest_id_ppVertexShader, *args->ppVertexShader,
+          NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, args->pShaderBytecode, args->BytecodeLength);
+@@ -156,5 +156,5 @@ record_ID3D11Device_CreatePixelShader(
+                                args->pClassLinkage, args->ppPixelShader);
+    if (NPT_SUCCEEDED(hr) && args->ppPixelShader && !args->pClassLinkage)
+-      npt_context_record_d3d11_shader(npt_context_from_dispatch(dispatch),
++      npt_context_record_d3d11_creation(npt_context_from_dispatch(dispatch),
+          args->_guest_id_ppPixelShader, *args->ppPixelShader,
+          NPT_OBJECT_TYPE_ID3D11PIXELSHADER, args->pShaderBytecode, args->BytecodeLength);
+@@ -162,5 +162,22 @@ record_ID3D11Device_CreatePixelShader(
+ }
+ 
++static HRESULT
++record_ID3D11Device_CreateInputLayout(
++   struct npt_dispatch_context *dispatch,
++   struct npt_command_ID3D11Device_CreateInputLayout *args,
++   PFN_ID3D11Device_CreateInputLayout original)
++{
++   const HRESULT hr = original(args->_self, args->pInputElementDescs, args->NumElements,
++                               args->pShaderBytecodeWithInputSignature, args->BytecodeLength,
++                               args->ppInputLayout);
++   if (NPT_SUCCEEDED(hr) && args->ppInputLayout)
++      npt_context_record_d3d11_input_layout(npt_context_from_dispatch(dispatch),
++         args->_guest_id_ppInputLayout, *args->ppInputLayout, args->pInputElementDescs,
++         args->NumElements, args->pShaderBytecodeWithInputSignature, args->BytecodeLength);
++   return hr;
++}
++
+ struct npt_dispatch_id3d11device_overrides npt_id3d11device_overrides = {
++   .CreateInputLayout = record_ID3D11Device_CreateInputLayout,
+    .OpenSharedResource = reject_ID3D11Device_OpenSharedResource,
+    .CreateVertexShader = record_ID3D11Device_CreateVertexShader,
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 744ce9d..d43a3f7 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 9u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 10u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
