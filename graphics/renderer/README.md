@@ -50,6 +50,17 @@ dei fence. La prova verifica sia il nuovo processo sia la prosecuzione in
 quello originale dopo un tentativo rifiutato.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--acquisizione-di-ring-risposte-e-texture-nello-stesso-checkpoint)
 
+Il [checkpoint dei render target D3D11](checkpoint-d3d11-targets.patch)
+ricava dal worker parcheggiato le identità Wire2, i riferimenti COM, i pixel
+e le associazioni fra dispositivo, contesto immediato, texture e viste
+di rendering. Un worker vuoto ricrea gli oggetti e verifica le viste
+associate prima di pubblicarle alla coda ripresa. La prova copre
+`OMGetRenderTargets` e un nuovo `ClearRenderTargetView` eseguito da quella
+coda. La candidata rifiuta i tipi di oggetto estranei a questo formato
+e i contesti differiti. Gli altri stati D3D11, le risorse condivise, lo
+scanout e la serializzazione QEMU restano da integrare.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-delle-viste-di-rendering-d3d11)
+
 `prepare-native-wire2.py` prepara sorgenti da archivi, generatore e inventari pinned. `package-native-wire2.py` confeziona soltanto gli output della coppia originariamente qualificata; non è il confezionatore universale di host-7. I vecchi adattatori `rebuild-native-renderer.py` e `rebuild-local-graphics.py` richiedono le proprie basi e non aggiornano automaticamente il runtime Wire2 corrente.
 
 `scripts/rebuild-native-export.py` conserva la ricetta dell’export host e richiede `.build/Native3D` e un riferimento coerente. La presenza dello script non dimostra che gli input di ogni ricetta storica siano ancora disponibili o che una ricostruzione identica sia stata verificata dopo la pulizia. Per cambiare il renderer partire dagli input privati host-7, produrre una nuova coppia, registrare provenienza e qualificare il passaggio interessato nell’app reale.

@@ -20,5 +20,6 @@
     "src/virglrenderer.h": "506ffc8478324d09d441526b4c679a8ef7ba01e8b3a9b72a0cda822af27217cb"
   },
   "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422",
-  "texture_state_version": 1
+  "texture_state_version": 1,
+  "d3d11_state_version": 1
 }

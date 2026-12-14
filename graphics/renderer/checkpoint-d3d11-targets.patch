@@ -1,0 +1,846 @@
+Checkpoint the DXMT device, immediate context and render-target object graph.
+
+Apply after capture-neptune-rings.patch. The host can transport the graph
+in its own SHM resource. This operation remains separate from QEMU VMState.
+
+diff --git a/server/render_context.c b/server/render_context.c
+index 87f2f6d..22ae79d 100644
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -308,6 +308,23 @@ render_context_dispatch_nop(UNUSED struct render_context *ctx,
+    return true;
+ }
+ 
++static bool
++render_context_dispatch_checkpoint_neptune_d3d11(
++   struct render_context *ctx, const union render_context_op_request *request,
++   UNUSED const int *fds, UNUSED int fd_count)
++{
++   const struct render_context_op_checkpoint_neptune_d3d11_request *req =
++      &request->checkpoint_neptune_d3d11;
++   struct render_context_op_checkpoint_neptune_d3d11_reply reply = {
++      .status = -EINVAL,
++      .state = req->state,
++   };
++   if (req->restore <= 1 &&
++       render_state_checkpoint_neptune_d3d11(ctx, req->restore, &reply.state))
++      reply.status = 0;
++   return render_socket_send_reply(&ctx->socket, &reply, sizeof(reply));
++}
++
+ struct render_context_dispatch_entry {
+    size_t expect_size;
+    int max_fd_count;
+@@ -335,6 +352,7 @@ static const struct render_context_dispatch_entry
+       RENDER_CONTEXT_DISPATCH(RESTORE_NEPTUNE_RING, restore_neptune_ring, 0),
+       RENDER_CONTEXT_DISPATCH(TRANSFER_NEPTUNE_TEXTURE, transfer_neptune_texture, 0),
+       RENDER_CONTEXT_DISPATCH(CHECKPOINT_NEPTUNE_RINGS, checkpoint_neptune_rings, 0),
++      RENDER_CONTEXT_DISPATCH(CHECKPOINT_NEPTUNE_D3D11, checkpoint_neptune_d3d11, 0),
+ #undef RENDER_CONTEXT_DISPATCH
+    };
+ 
+diff --git a/server/render_protocol.h b/server/render_protocol.h
+index 00c8866..73abe50 100644
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -45,6 +45,7 @@ enum render_context_op {
+ 
+    RENDER_CONTEXT_OP_TRANSFER_NEPTUNE_TEXTURE,
+    RENDER_CONTEXT_OP_CHECKPOINT_NEPTUNE_RINGS,
++   RENDER_CONTEXT_OP_CHECKPOINT_NEPTUNE_D3D11,
+    RENDER_CONTEXT_OP_COUNT,
+ };
+ 
+@@ -269,6 +270,17 @@ struct render_context_op_checkpoint_neptune_rings_reply {
+    struct virgl_renderer_neptune_ring_checkpoint checkpoint;
+ };
+ 
++struct render_context_op_checkpoint_neptune_d3d11_request {
++   struct render_context_op_header header;
++   uint32_t restore;
++   struct virgl_renderer_neptune_d3d11_checkpoint state;
++};
++
++struct render_context_op_checkpoint_neptune_d3d11_reply {
++   int32_t status;
++   struct virgl_renderer_neptune_d3d11_checkpoint state;
++};
++
+ union render_context_op_request {
+    struct render_context_op_header header;
+    struct render_context_op_nop_request nop;
+@@ -281,6 +293,7 @@ union render_context_op_request {
+    struct render_context_op_attach_fence_socket_request attach_fence_socket;
+    struct render_context_op_restore_neptune_ring_request restore_neptune_ring;
+    struct render_context_op_transfer_neptune_texture_request transfer_neptune_texture;
++   struct render_context_op_checkpoint_neptune_d3d11_request checkpoint_neptune_d3d11;
+    struct render_context_op_checkpoint_neptune_rings_request checkpoint_neptune_rings;
+ };
+ 
+diff --git a/server/render_state.c b/server/render_state.c
+index 93bc2aa..e151040 100644
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -361,6 +361,24 @@ render_state_checkpoint_neptune_rings(
+ #endif
+ }
+ 
++bool
++render_state_checkpoint_neptune_d3d11(
++   struct render_context *ctx, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *state)
++{
++#ifdef ENABLE_NEPTUNE
++   if (ctx->backend != RENDER_BACKEND_NEPTUNE)
++      return false;
++
++   SCOPE_LOCK_RENDERER();
++   return npt_renderer_checkpoint_d3d11_targets(ctx->ctx_id, restore, state);
++#else
++   (void)ctx;
++   (void)restore;
++   (void)state;
++   return false;
++#endif
++}
++
+ bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+diff --git a/server/render_state.h b/server/render_state.h
+index 94c5d63..9943450 100644
+--- a/server/render_state.h
++++ b/server/render_state.h
+@@ -36,6 +36,10 @@ render_state_checkpoint_neptune_rings(
+    struct render_context *ctx, enum virgl_renderer_neptune_checkpoint_action action,
+    struct virgl_renderer_neptune_ring_checkpoint *request);
+ 
++bool
++render_state_checkpoint_neptune_d3d11(
++   struct render_context *ctx, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *state);
++
+ bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+ 
+diff --git a/src/neptune/npt_context.c b/src/neptune/npt_context.c
+index 404086e..92576ee 100644
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -1849,3 +1849,5 @@ npt_context_destroy_resource(struct npt_context *ctx, uint32_t res_id)
+ 
+    npt_resource_free(res);
+ }
++
++#include "npt_d3d11_checkpoint.inc"
+diff --git a/src/neptune/npt_context.h b/src/neptune/npt_context.h
+index 56ac033..8be2c5b 100644
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -425,6 +425,20 @@ bool
+ npt_resource_transfer_texture(
+    struct npt_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
++bool
++npt_texture_checkpoint_read(
++   ID3D11Texture2D *texture, ID3D11Device *device, void *pixels, uint64_t capacity,
++   struct virgl_renderer_neptune_texture_state *state);
++
++ID3D11Texture2D *
++npt_texture_checkpoint_create(
++   ID3D11Device *device, const void *pixels, uint64_t capacity,
++   const struct virgl_renderer_neptune_texture_state *state);
++
++bool
++npt_context_checkpoint_d3d11_targets(
++   struct npt_context *ctx, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *request);
++
+ struct npt_wire_object_ref;
+ 
+ /* Register the object a canonical method returned (a getter or
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+new file mode 100644
+index 0000000..2f0a72b
+--- /dev/null
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -0,0 +1,439 @@
++/* SPDX-License-Identifier: MIT */
++/* Included by npt_context.c to use its object and COM identity tables. */
++#include "npt_library.h"
++
++#define NPT_D3D11_CHECKPOINT_MAGIC UINT32_C(0x50443344)
++#define NPT_D3D11_MAX_OBJECTS 65536u
++#define NPT_D3D11_MAX_REFS 1048576u
++#define NPT_D3D11_METHOD(obj, method) \
++   NPT_COM_VTBL_FUNC(PFN_ ## method, npt_com_vtable(obj), NPT_VTBL_ ## method)
++
++struct npt_d3d11_image {
++   uint32_t magic, version, count, reserved;
++   uint64_t byte_count;
++};
++
++/* Indices in the image are one-based; zero denotes a missing binding. */
++struct npt_d3d11_record {
++   uint64_t id;
++   uint32_t type, refs, primary, parent;
++   union {
++      struct { uint32_t flags, level; } device;
++      uint32_t targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
++      struct { uint32_t width, height, format, bind; } texture;
++      uint32_t view_format;
++   } data;
++};
++
++static const npt_object_type npt_d3d11_types[] = {
++   NPT_OBJECT_TYPE_ID3D11DEVICE, NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT,
++   NPT_OBJECT_TYPE_ID3D11TEXTURE2D, NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW,
++};
++
++static uint32_t
++npt_d3d11_saved_index(struct hash_table *indices, void *object)
++{
++   if (!object)
++      return 0;
++   struct hash_entry *entry = _mesa_hash_table_search(indices, npt_object_identity_of(object));
++   return entry ? (uintptr_t)entry->data : 0;
++}
++
++static bool
++npt_d3d11_enumerate(struct npt_context *ctx, struct hash_table *indices,
++                    struct npt_d3d11_record *records, void **objects, uint32_t count)
++{
++   uint32_t used = 0;
++   uint32_t refs = 0;
++   /* The device precedes its context and textures, and a view follows its
++    * resource. Preserve each identity's primary and registration order. */
++   for (unsigned type = 0; type < ARRAY_SIZE(npt_d3d11_types); type++) {
++      hash_table_foreach(ctx->identity_table, entry) {
++         const struct npt_identity *identity = entry->data;
++         struct hash_entry *first = _mesa_hash_table_search(ctx->object_table,
++                                                           &identity->primary_id);
++         const struct npt_object *primary = first ? first->data : NULL;
++         if (!primary || primary->type != npt_d3d11_types[type])
++            continue;
++         const uint32_t index = used + 1;
++         if (!identity->count || identity->ids[0] != primary->id ||
++             !_mesa_hash_table_insert(indices, identity->unknown, (void *)(uintptr_t)index))
++            return false;
++         for (uint32_t j = 0; j < identity->count; j++) {
++            struct hash_entry *found = _mesa_hash_table_search(ctx->object_table,
++                                                               &identity->ids[j]);
++            const struct npt_object *obj = found ? found->data : NULL;
++            if (used == count || !obj || obj->host_ptr != primary->host_ptr ||
++                obj->type != primary->type || !obj->regs ||
++                obj->regs > NPT_D3D11_MAX_REFS - refs)
++               return false;
++            records[used] = (struct npt_d3d11_record){
++               .id = obj->id, .type = obj->type, .refs = obj->regs, .primary = index,
++            };
++            refs += obj->regs;
++            objects[used++] = obj->host_ptr;
++         }
++      }
++   }
++   return used == count;
++}
++
++static bool
++npt_d3d11_capture_record(struct hash_table *indices, struct npt_d3d11_record *records,
++                         void **objects, uint32_t index, uint8_t *pixels,
++                         uint64_t capacity, uint64_t *byte_count)
++{
++   struct npt_d3d11_record *record = &records[index - 1];
++   void *object = objects[index - 1];
++   if (record->primary != index)
++      return true;
++   if (record->type == NPT_OBJECT_TYPE_ID3D11DEVICE) {
++      record->data.device.flags = NPT_D3D11_METHOD(object, ID3D11Device_GetCreationFlags)(object);
++      record->data.device.level = NPT_D3D11_METHOD(object, ID3D11Device_GetFeatureLevel)(object);
++      return true;
++   }
++
++   if (record->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW) {
++      ID3D11Resource *texture = NULL;
++      D3D11_RENDER_TARGET_VIEW_DESC desc;
++      NPT_D3D11_METHOD(object, ID3D11View_GetResource)(object, &texture);
++      record->parent = npt_d3d11_saved_index(indices, texture);
++      if (texture)
++         npt_com_release(texture);
++      if (!record->parent || record->parent >= index ||
++          records[record->parent - 1].type != NPT_OBJECT_TYPE_ID3D11TEXTURE2D)
++         return false;
++      NPT_D3D11_METHOD(object, ID3D11RenderTargetView_GetDesc)(object, &desc);
++      if (desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || desc.Texture2D.MipSlice)
++         return false;
++      record->data.view_format = desc.Format;
++      return true;
++   }
++
++   ID3D11Device *device = NULL;
++   NPT_D3D11_METHOD(object, ID3D11DeviceChild_GetDevice)(object, &device);
++   record->parent = npt_d3d11_saved_index(indices, device);
++   if (device)
++      npt_com_release(device);
++   if (!record->parent || record->parent >= index ||
++       records[record->parent - 1].type != NPT_OBJECT_TYPE_ID3D11DEVICE)
++      return false;
++
++   if (record->type == NPT_OBJECT_TYPE_ID3D11TEXTURE2D) {
++      struct virgl_renderer_neptune_texture_state state = {0};
++      if (!npt_texture_checkpoint_read(object, objects[record->parent - 1],
++                                       pixels + *byte_count, capacity - *byte_count, &state))
++         return false;
++      record->data.texture.width = state.width;
++      record->data.texture.height = state.height;
++      record->data.texture.format = state.format;
++      record->data.texture.bind = state.bind_flags;
++      *byte_count += (uint64_t)state.width * state.height * 4;
++      return true;
++   }
++
++   if (NPT_D3D11_METHOD(object, ID3D11DeviceContext_GetType)(object) !=
++       D3D11_DEVICE_CONTEXT_IMMEDIATE)
++      return false;
++   ID3D11RenderTargetView *targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {0};
++   ID3D11DepthStencilView *depth = NULL;
++   NPT_D3D11_METHOD(object, ID3D11DeviceContext_OMGetRenderTargets)(
++      object, ARRAY_SIZE(targets), targets, &depth);
++   bool ok = !depth;
++   if (depth)
++      npt_com_release(depth);
++   for (unsigned i = 0; i < ARRAY_SIZE(targets); i++) {
++      if (!targets[i])
++         continue;
++      record->data.targets[i] = npt_d3d11_saved_index(indices, targets[i]);
++      ok = record->data.targets[i] && ok;
++      npt_com_release(targets[i]);
++   }
++   return ok;
++}
++
++static bool
++npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
++                  struct virgl_renderer_neptune_d3d11_checkpoint *request)
++{
++   const uint32_t count = ctx->object_table->entries;
++   uint64_t bytes = sizeof(struct npt_d3d11_image) + (uint64_t)count *
++                    sizeof(struct npt_d3d11_record);
++   if (bytes > blob->size || count > NPT_D3D11_MAX_OBJECTS)
++      return false;
++
++   /* Invalidate an earlier successful capture before writing this generation. */
++   memset(blob->u.data, 0, sizeof(struct npt_d3d11_image));
++   struct npt_d3d11_record *records = (void *)(blob->u.data + sizeof(struct npt_d3d11_image));
++   void **objects = calloc(count ? count : 1, sizeof(*objects));
++   struct hash_table *indices = _mesa_pointer_hash_table_create(NULL);
++   bool ok = objects && indices && npt_d3d11_enumerate(ctx, indices, records, objects, count);
++   for (uint32_t i = 1; ok && i <= count; i++)
++      ok = npt_d3d11_capture_record(indices, records, objects, i, blob->u.data, blob->size, &bytes);
++   free(objects);
++   if (indices)
++      _mesa_hash_table_destroy(indices, NULL);
++   if (!ok)
++      return false;
++   const struct npt_d3d11_image image = {
++      .magic = NPT_D3D11_CHECKPOINT_MAGIC, .version = request->version,
++      .count = count, .byte_count = bytes,
++   };
++   memcpy(blob->u.data, &image, sizeof(image));
++   request->state_size = bytes;
++   request->object_count = count;
++   return true;
++}
++
++static void *
++npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
++                         const uint8_t *pixels, uint64_t capacity, uint64_t *offset)
++{
++   void *parent = record->parent ? objects[record->parent - 1] : NULL;
++   switch (record->type) {
++   case NPT_OBJECT_TYPE_ID3D11DEVICE: {
++      const struct npt_d3d_library *lib = npt_renderer_get_library();
++      const D3D_FEATURE_LEVEL level = record->data.device.level;
++      ID3D11Device *device = NULL;
++      if (NPT_FAILED(lib->pfn_D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, 0,
++            record->data.device.flags, &level, 1, D3D11_SDK_VERSION, &device, NULL, NULL)))
++         return NULL;
++      return device;
++   }
++   case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT: {
++      ID3D11DeviceContext *immediate = NULL;
++      NPT_D3D11_METHOD(parent, ID3D11Device_GetImmediateContext)(parent, &immediate);
++      return immediate;
++   }
++   case NPT_OBJECT_TYPE_ID3D11TEXTURE2D: {
++      const struct virgl_renderer_neptune_texture_state desc = {
++         .width = record->data.texture.width, .height = record->data.texture.height,
++         .format = record->data.texture.format, .bind_flags = record->data.texture.bind,
++      };
++      ID3D11Texture2D *texture = npt_texture_checkpoint_create(
++         parent, pixels + *offset, capacity - *offset, &desc);
++      if (texture)
++         *offset += (uint64_t)desc.width * desc.height * 4;
++      return texture;
++   }
++   case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
++      ID3D11RenderTargetView *view = NULL;
++      ID3D11Device *device = NULL;
++      NPT_D3D11_METHOD(parent, ID3D11DeviceChild_GetDevice)(parent, &device);
++      if (!device)
++         return NULL;
++      const D3D11_RENDER_TARGET_VIEW_DESC desc = {
++         .Format = record->data.view_format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
++      };
++      const HRESULT hr = NPT_D3D11_METHOD(device, ID3D11Device_CreateRenderTargetView)(
++         device, parent, &desc, &view);
++      npt_com_release(device);
++      return NPT_FAILED(hr) ? NULL : view;
++   }
++   default:
++      return NULL;
++   }
++}
++
++static bool
++npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t count)
++{
++   struct hash_table *ids = _mesa_hash_table_create(NULL, hash_uint64, equal_uint64);
++   if (!ids)
++      return false;
++   uint32_t refs = 0;
++   bool ok = false;
++   for (uint32_t i = 1; i <= count; i++) {
++      const struct npt_d3d11_record *r = &records[i - 1];
++      if (!r->id || !r->primary || r->primary > i || !r->refs ||
++          r->refs > NPT_D3D11_MAX_REFS - refs || _mesa_hash_table_search(ids, &r->id) ||
++          !_mesa_hash_table_insert(ids, &r->id, (void *)r))
++         goto done;
++      refs += r->refs;
++      if (r->primary != i) {
++         const struct npt_d3d11_record *primary = &records[r->primary - 1];
++         if (primary->primary != r->primary || primary->type != r->type || r->parent)
++            goto done;
++         continue;
++      }
++      switch (r->type) {
++      case NPT_OBJECT_TYPE_ID3D11DEVICE:
++         if (r->parent)
++            goto done;
++         break;
++      case NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT:
++      case NPT_OBJECT_TYPE_ID3D11TEXTURE2D:
++      case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
++         const uint32_t type = r->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ?
++            NPT_OBJECT_TYPE_ID3D11TEXTURE2D : NPT_OBJECT_TYPE_ID3D11DEVICE;
++         if (!r->parent || r->parent >= i || records[r->parent - 1].type != type ||
++             records[r->parent - 1].primary != r->parent)
++            goto done;
++         break;
++      }
++      default:
++         goto done;
++      }
++      if (r->type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT) {
++         for (unsigned slot = 0; slot < ARRAY_SIZE(r->data.targets); slot++) {
++            const uint32_t view = r->data.targets[slot];
++            if (!view)
++               continue;
++            if (view > count || records[view - 1].type != NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ||
++                records[view - 1].primary != view)
++               goto done;
++            const uint32_t texture = records[view - 1].parent;
++            if (!texture || texture >= view || records[texture - 1].parent != r->parent)
++               goto done;
++         }
++      }
++   }
++   ok = true;
++done:
++   _mesa_hash_table_destroy(ids, NULL);
++   return ok;
++}
++
++static bool
++npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **objects, uint32_t count)
++{
++   for (uint32_t i = 0; i < count; i++) {
++      const struct npt_d3d11_record *r = &records[i];
++      if (r->primary != i + 1 || r->type != NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT)
++         continue;
++      ID3D11DeviceContext *context = objects[i];
++      ID3D11RenderTargetView *targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {0};
++      ID3D11RenderTargetView *actual[ARRAY_SIZE(targets)] = {0};
++      for (unsigned slot = 0; slot < ARRAY_SIZE(targets); slot++) {
++         const uint32_t index = r->data.targets[slot];
++         if (index)
++            targets[slot] = objects[index - 1];
++      }
++      NPT_D3D11_METHOD(context, ID3D11DeviceContext_OMSetRenderTargets)(
++         context, ARRAY_SIZE(targets), targets, NULL);
++      NPT_D3D11_METHOD(context, ID3D11DeviceContext_OMGetRenderTargets)(
++         context, ARRAY_SIZE(actual), actual, NULL);
++      bool ok = true;
++      for (unsigned slot = 0; slot < ARRAY_SIZE(targets); slot++) {
++         ok = actual[slot] == targets[slot] && ok;
++         if (actual[slot])
++            npt_com_release(actual[slot]);
++      }
++      if (!ok)
++         return false;
++   }
++   return true;
++}
++
++static bool
++npt_d3d11_restore(struct npt_context *ctx, struct npt_resource *blob,
++                  struct virgl_renderer_neptune_d3d11_checkpoint *request)
++{
++   const uint64_t capacity = request->state_size;
++   if (ctx->object_table->entries || capacity > blob->size || capacity < sizeof(struct npt_d3d11_image))
++      return false;
++   struct npt_d3d11_image image;
++   memcpy(&image, blob->u.data, sizeof(image));
++   const size_t records_bytes = (size_t)image.count * sizeof(struct npt_d3d11_record);
++   uint64_t offset = sizeof(image) + records_bytes;
++   if (image.magic != NPT_D3D11_CHECKPOINT_MAGIC || image.version != request->version ||
++       image.reserved || image.byte_count != capacity || image.count > NPT_D3D11_MAX_OBJECTS ||
++       offset > capacity)
++      return false;
++   struct npt_d3d11_record *records = malloc(records_bytes ? records_bytes : 1);
++   if (!records)
++      return false;
++   memcpy(records, blob->u.data + sizeof(image), records_bytes);
++   if (!npt_d3d11_validate_records(records, image.count)) {
++      free(records);
++      return false;
++   }
++   void **objects = calloc(image.count ? image.count : 1, sizeof(*objects));
++   if (!objects) {
++      free(records);
++      return false;
++   }
++   uint32_t created = 0, inserted = 0;
++   bool ok = false;
++   for (; created < image.count; created++) {
++      const struct npt_d3d11_record *r = &records[created];
++      if (r->primary == created + 1) {
++         objects[created] = npt_d3d11_restore_record(r, objects, blob->u.data, capacity, &offset);
++         if (!objects[created])
++            goto done;
++      } else {
++         objects[created] = objects[r->primary - 1];
++         npt_com_add_ref(objects[created]);
++      }
++   }
++   if (offset != capacity || !npt_d3d11_restore_bindings(records, objects, image.count))
++      goto done;
++   for (; inserted < image.count; inserted++) {
++      const struct npt_d3d11_record *r = &records[inserted];
++      void *obj = objects[inserted];
++      if (!npt_object_insert_locked(ctx, r->id, obj, npt_object_identity_of(obj), r->type))
++         goto done;
++   }
++   for (uint32_t i = 0; i < image.count; i++) {
++      const struct npt_d3d11_record *r = &records[i];
++      struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &r->id);
++      struct npt_object *obj = entry->data;
++      for (; obj->regs < r->refs; obj->regs++)
++         npt_com_add_ref(obj->host_ptr);
++   }
++   request->object_count = image.count;
++   ok = true;
++done:
++   if (!ok) {
++      while (inserted) {
++         struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &records[--inserted].id);
++         npt_context_unregister_locked(ctx, entry);
++      }
++      for (uint32_t i = 0; i < created; i++) {
++         if (records[i].primary == i + 1 && records[i].type == NPT_OBJECT_TYPE_ID3D11DEVICECONTEXT)
++            NPT_D3D11_METHOD(objects[i], ID3D11DeviceContext_ClearState)(objects[i]);
++      }
++      while (created)
++         npt_com_release(objects[--created]);
++   }
++   free(objects);
++   free(records);
++   return ok;
++}
++
++bool
++npt_context_checkpoint_d3d11_targets(
++   struct npt_context *ctx, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *request)
++{
++   const struct npt_d3d_library *lib = npt_renderer_get_library();
++   if (request->version != VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION ||
++       !request->state_resource_id || !lib || lib->backend != NPT_BACKEND_DXMT ||
++       !lib->pfn_D3D11CreateDevice || ctx->cs_fatal_error || ctx->sync_maps.count)
++      return false;
++   struct npt_resource *blob = npt_context_pin_shm_resource(ctx, request->state_resource_id);
++   if (!blob)
++      return false;
++
++   mtx_lock(&ctx->ring_mutex);
++   bool usable = (list_is_empty(&ctx->rings) || (!restore && ctx->checkpoint_rings_held)) &&
++                 ctx->encoder.stream.resource != blob;
++   if (usable) {
++      list_for_each_entry(struct npt_ring, ring, &ctx->rings, head) {
++         if (ring->resource == blob || ring->encoder.stream.resource == blob) {
++            usable = false;
++            break;
++         }
++      }
++   }
++   mtx_unlock(&ctx->ring_mutex);
++
++   bool ok = false;
++   if (usable) {
++      mtx_lock(&ctx->object_mutex);
++      ok = restore ? npt_d3d11_restore(ctx, blob, request)
++                   : npt_d3d11_capture(ctx, blob, request);
++      mtx_unlock(&ctx->object_mutex);
++   }
++   npt_context_unpin_resource(ctx, blob);
++   return ok;
++}
+diff --git a/src/neptune/npt_renderer.c b/src/neptune/npt_renderer.c
+index 35acfff..03199d2 100644
+--- a/src/neptune/npt_renderer.c
++++ b/src/neptune/npt_renderer.c
+@@ -252,6 +252,14 @@ npt_renderer_transfer_texture(
+    return ctx && npt_resource_transfer_texture(ctx, restore, texture);
+ }
+ 
++bool
++npt_renderer_checkpoint_d3d11_targets(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *texture)
++{
++   struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
++   return ctx && npt_context_checkpoint_d3d11_targets(ctx, restore, texture);
++}
++
+ bool
+ npt_renderer_checkpoint_rings(
+    uint32_t ctx_id, enum virgl_renderer_neptune_checkpoint_action action,
+diff --git a/src/neptune/npt_renderer.h b/src/neptune/npt_renderer.h
+index 4c1aa8e..763e83b 100644
+--- a/src/neptune/npt_renderer.h
++++ b/src/neptune/npt_renderer.h
+@@ -61,6 +61,12 @@ bool
+ npt_renderer_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
++struct virgl_renderer_neptune_d3d11_checkpoint;
++
++bool
++npt_renderer_checkpoint_d3d11_targets(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *state);
++
+ bool
+ npt_renderer_checkpoint_rings(
+    uint32_t ctx_id, enum virgl_renderer_neptune_checkpoint_action action,
+diff --git a/src/neptune/npt_resource.c b/src/neptune/npt_resource.c
+index 9e0c720..d30a082 100644
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -671,13 +671,11 @@ npt_texture_checkpoint_size(const D3D11_TEXTURE2D_DESC *desc, uint64_t capacity)
+           (uint64_t)desc->Width * desc->Height * 4 <= capacity;
+ }
+ 
+-static bool
++bool
+ npt_texture_checkpoint_read(
+-   struct npt_context *ctx, ID3D11Device *device, struct npt_resource *blob,
++   ID3D11Texture2D *texture, ID3D11Device *device, void *pixels, uint64_t capacity,
+    struct virgl_renderer_neptune_texture_state *state)
+ {
+-   ID3D11Texture2D *texture = npt_context_lookup_object(
+-      ctx, NULL, state->texture_id, NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
+    if (!texture)
+       return false;
+    ID3D11Device *owner = NULL;
+@@ -691,7 +689,7 @@ npt_texture_checkpoint_read(
+ 
+    D3D11_TEXTURE2D_DESC desc;
+    NPT_TEXTURE_METHOD(texture, ID3D11Texture2D_GetDesc)(texture, &desc);
+-   if (!npt_texture_checkpoint_size(&desc, blob->size))
++   if (!npt_texture_checkpoint_size(&desc, capacity))
+       return false;
+ 
+    const uint32_t row_bytes = desc.Width * 4;
+@@ -717,7 +715,7 @@ npt_texture_checkpoint_read(
+              immediate, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+          if (mapped.pData && mapped.RowPitch >= row_bytes) {
+             for (uint32_t row = 0; row < desc.Height; ++row)
+-               memcpy((uint8_t *)blob->u.data + (size_t)row * row_bytes,
++               memcpy((uint8_t *)pixels + (size_t)row * row_bytes,
+                       (const uint8_t *)mapped.pData + (size_t)row * mapped.RowPitch,
+                       row_bytes);
+             state->width = desc.Width;
+@@ -735,9 +733,9 @@ npt_texture_checkpoint_read(
+    return ok;
+ }
+ 
+-static bool
+-npt_texture_checkpoint_restore(
+-   struct npt_context *ctx, ID3D11Device *device, struct npt_resource *blob,
++ID3D11Texture2D *
++npt_texture_checkpoint_create(
++   ID3D11Device *device, const void *pixels, uint64_t capacity,
+    const struct virgl_renderer_neptune_texture_state *state)
+ {
+    const D3D11_TEXTURE2D_DESC desc = {
+@@ -745,22 +743,18 @@ npt_texture_checkpoint_restore(
+       .Format = state->format, .SampleDesc = { .Count = 1 },
+       .Usage = D3D11_USAGE_DEFAULT, .BindFlags = state->bind_flags,
+    };
+-   if (!npt_texture_checkpoint_size(&desc, blob->size))
+-      return false;
++   if (!npt_texture_checkpoint_size(&desc, capacity))
++      return NULL;
+ 
+    const D3D11_SUBRESOURCE_DATA data = {
+-      .pSysMem = blob->u.data, .SysMemPitch = desc.Width * 4,
++      .pSysMem = pixels, .SysMemPitch = desc.Width * 4,
+    };
+    ID3D11Texture2D *texture = NULL;
+    if (NPT_FAILED(NPT_TEXTURE_METHOD(device, ID3D11Device_CreateTexture2D)(
+           device, &desc, &data, &texture)) || !texture)
+-      return false;
++      return NULL;
+ 
+-   if (npt_context_restore_object(ctx, state->texture_id, texture, NPT_OBJECT_TYPE_ID3D11TEXTURE2D))
+-      return true;
+-
+-   npt_com_release(texture);
+-   return false;
++   return texture;
+ }
+ 
+ bool
+@@ -786,8 +780,19 @@ npt_resource_transfer_texture(
+    if (!blob)
+       return false;
+ 
+-   const bool ok = restore ? npt_texture_checkpoint_restore(ctx, device, blob, state)
+-                           : npt_texture_checkpoint_read(ctx, device, blob, state);
++   bool ok;
++   if (restore) {
++      ID3D11Texture2D *texture = npt_texture_checkpoint_create(
++         device, blob->u.data, blob->size, state);
++      ok = texture && npt_context_restore_object(
++         ctx, state->texture_id, texture, NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
++      if (texture && !ok)
++         npt_com_release(texture);
++   } else {
++      ID3D11Texture2D *texture = npt_context_lookup_object(
++         ctx, NULL, state->texture_id, NPT_OBJECT_TYPE_ID3D11TEXTURE2D);
++      ok = npt_texture_checkpoint_read(texture, device, blob->u.data, blob->size, state);
++   }
+    npt_context_unpin_resource(ctx, blob);
+    return ok;
+ }
+diff --git a/src/proxy/proxy_context.c b/src/proxy/proxy_context.c
+index 0323fd3..2cfa1ef 100644
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -447,6 +447,27 @@ proxy_context_transfer_neptune_texture(
+    return reply.status;
+ }
+ 
++int
++proxy_context_checkpoint_neptune_d3d11(
++   struct virgl_context *base, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *state)
++{
++   struct proxy_context *ctx = (struct proxy_context *)base;
++   if (!restore && !ctx->neptune_checkpoint_held)
++      return -EBUSY;
++   const struct render_context_op_checkpoint_neptune_d3d11_request req = {
++      .header.op = RENDER_CONTEXT_OP_CHECKPOINT_NEPTUNE_D3D11,
++      .restore = restore,
++      .state = *state,
++   };
++   struct render_context_op_checkpoint_neptune_d3d11_reply reply;
++   if (!proxy_socket_send_request(&ctx->socket, &req, sizeof(req)) ||
++       !proxy_socket_receive_reply(&ctx->socket, &reply, sizeof(reply)))
++      return -EIO;
++   if (!reply.status)
++      *state = reply.state;
++   return reply.status;
++}
++
+ int
+ proxy_context_checkpoint_neptune_rings(
+    struct virgl_context *base, enum virgl_renderer_neptune_checkpoint_action action,
+diff --git a/src/proxy/proxy_renderer.h b/src/proxy/proxy_renderer.h
+index e1e6e31..4cef074 100644
+--- a/src/proxy/proxy_renderer.h
++++ b/src/proxy/proxy_renderer.h
+@@ -49,6 +49,10 @@ int
+ proxy_context_transfer_neptune_texture(
+    struct virgl_context *base, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
++int
++proxy_context_checkpoint_neptune_d3d11(
++   struct virgl_context *base, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *state);
++
+ int
+ proxy_context_checkpoint_neptune_rings(
+    struct virgl_context *base, enum virgl_renderer_neptune_checkpoint_action action,
+diff --git a/src/virgl_context.c b/src/virgl_context.c
+index 4c28dde..6b5c800 100644
+--- a/src/virgl_context.c
++++ b/src/virgl_context.c
+@@ -105,6 +105,27 @@ int virgl_renderer_neptune_transfer_texture(
+ #endif
+ }
+ 
++int virgl_renderer_neptune_checkpoint_d3d11_targets(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *state)
++{
++#ifdef ENABLE_RENDER_SERVER
++   if (!virgl_context_table || !state ||
++       state->version != VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION)
++      return -EINVAL;
++
++   struct virgl_context *ctx = virgl_context_lookup(ctx_id);
++   if (!ctx || ctx->capset_id != VIRTGPU_DRM_CAPSET_NEPTUNE)
++      return -EINVAL;
++
++   return proxy_context_checkpoint_neptune_d3d11(ctx, restore, state);
++#else
++   (void)ctx_id;
++   (void)restore;
++   (void)state;
++   return -ENOTSUP;
++#endif
++}
++
+ static void
+ virgl_context_destroy_func(void *val)
+ {
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index a0ce819..47a02cb 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -368,6 +368,22 @@ VIRGL_EXPORT int
+ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 1u
++
++/* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
++ * and stops guest submissions. Capture accepts a parked context; restore
++ * rebuilds the objects before attaching rings to a fresh worker. */
++struct virgl_renderer_neptune_d3d11_checkpoint {
++   uint64_t state_size;
++   uint32_t version;
++   uint32_t state_resource_id;
++   uint32_t object_count;
++};
++
++VIRGL_EXPORT int
++virgl_renderer_neptune_checkpoint_d3d11_targets(
++   uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_d3d11_checkpoint *request);
++
+ /* Submit a command buffer for execution.  ctx_id is the context ID.
+  * ndw is the length of the buffer in 4-byte words.
+  *

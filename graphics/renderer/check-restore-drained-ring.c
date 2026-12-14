@@ -14,7 +14,8 @@ enum {
    checkpoint_seqno = virtqueue_seqno + 1,
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
-   checkpoint_id = 7, reply_offset = 2048, reply_size = 512, control_offset = 3072,
+   checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43,
+   reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
 
@@ -106,6 +107,8 @@ struct checkpoint {
    struct virgl_renderer_neptune_texture_state texture;
    struct virgl_renderer_neptune_ring_state ring_state;
    struct virgl_renderer_neptune_reply_stream_state control_reply;
+   struct virgl_renderer_neptune_d3d11_checkpoint graph;
+   uint8_t graph_bytes[blob_bytes];
    uint32_t texels[texel_count];
    uint8_t ring[blob_bytes];
 };
@@ -171,6 +174,123 @@ create_device(bool create_texture)
       .object_id = device_id, .cmd_size = cursor - base,
    };
    submit(base, header->cmd_size);
+}
+
+#define CONTEXT_CMD(method) NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceContext, \
+                                         NPT_METHOD_ID3D11DeviceContext_ ## method)
+
+static void
+create_bound_target(void)
+{
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append64(&cursor, texture_id);
+   append64(&cursor, 0); /* default RTV descriptor */
+   append64(&cursor, view_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateRenderTargetView),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+
+   cursor = base + sizeof(*header);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, view_id);
+   append64(&cursor, 0); /* no depth-stencil target */
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(OMSetRenderTargets),
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+expect_bound_target(uint8_t *bytes)
+{
+   const uint32_t offset = control_offset + reply_size;
+   memset(bytes + offset, 0, reply_size);
+   struct npt_cmd_set_reply_stream stream = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                            NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+         .cmd_size = sizeof(stream),
+      },
+      .res_id = resource_id, .offset = offset, .size = reply_size,
+   };
+   submit(&stream, sizeof(stream));
+
+   uint64_t words[8] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append32(&cursor, 1);
+   append64(&cursor, 1);
+   append64(&cursor, view_id + 100); /* canonical getter should return the old ID */
+   append64(&cursor, 0);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(OMGetRenderTargets), .cmd_flags = NPT_CMD_FLAG_REPLY,
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+   for (unsigned i = 0; i < 500; ++i) {
+      uint64_t names[2];
+      memcpy(names, bytes + offset + sizeof(struct npt_reply_header) + sizeof(uint64_t), sizeof(names));
+      if (names[0] == view_id && names[1] == view_id)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Bound render target did not return its original identity\n");
+   exit(21);
+}
+
+static size_t
+write_clear_command(uint64_t *words)
+{
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append64(&cursor, view_id);
+   append64(&cursor, 4);
+   const float rgba[4] = {1, 0, 1, 1};
+   memcpy(cursor, rgba, sizeof(rgba));
+   cursor += sizeof(rgba);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(ClearRenderTargetView),
+      .object_id = immediate_id, .cmd_size = cursor - base,
+   };
+   return header->cmd_size;
+}
+
+static void
+create_deferred_context(void)
+{
+   uint64_t words[6] = {0};
+   uint8_t *base = (void *)words;
+   struct npt_command_header *header = (void *)base;
+   uint8_t *cursor = base + sizeof(*header);
+   append32(&cursor, 0);
+   append64(&cursor, deferred_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateDeferredContext),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+release_object(uint64_t id)
+{
+   struct npt_command_header release = {
+      .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_COM,
+                                         NPT_TRANSPORT_COM_RELEASE),
+      .object_id = id, .cmd_size = sizeof(release),
+   };
+   submit(&release, sizeof(release));
 }
 
 struct texture_update {
@@ -290,8 +410,10 @@ int main(int argc, char **argv)
 {
    if (argc != 3)
       return 1;
-   const bool save = strcmp(argv[1], "save") == 0;
-   if (!save && strcmp(argv[1], "restore") != 0)
+   const bool graph = strncmp(argv[1], "graph-", 6) == 0;
+   const char *action = graph ? argv[1] + 6 : argv[1];
+   const bool save = strcmp(action, "save") == 0;
+   if (!save && strcmp(action, "restore") != 0)
       return 1;
 
    check(virgl_renderer_init(&cookie, VIRGL_RENDERER_NEPTUNE | VIRGL_RENDERER_NO_VIRGL |
@@ -303,6 +425,7 @@ int main(int argc, char **argv)
    uint8_t *bytes = allocate_blob(resource_id);
    void *transfer = allocate_blob(transfer_id);
    const void *metadata = allocate_blob(checkpoint_id);
+   void *graph_memory = graph ? allocate_blob(graph_id) : NULL;
    atomic_uint *head = (atomic_uint *)(bytes + head_offset);
    atomic_uint *tail = (atomic_uint *)(bytes + tail_offset);
    struct checkpoint state = {
@@ -310,8 +433,12 @@ int main(int argc, char **argv)
          .version = VIRGL_RENDERER_NEPTUNE_TEXTURE_STATE_VERSION,
          .device_id = device_id, .texture_id = texture_id, .transfer_resource_id = transfer_id,
       },
+      .graph = {
+         .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION, .state_resource_id = graph_id,
+      },
    };
-   create_device(save);
+   if (!graph || save)
+      create_device(save);
    const struct texture_update initial = texture_update(false);
    const struct texture_update resumed = texture_update(true);
    struct npt_cmd_wait_virtqueue_seqno wait = {
@@ -323,6 +450,12 @@ int main(int argc, char **argv)
    if (save) {
       struct texture_update update = initial;
       submit(&update, sizeof(update));
+      if (graph) {
+         create_bound_target();
+         expect_bound_target(bytes); /* hold a second registration of view_id */
+         if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph) == 0)
+            return 22;
+      }
       struct npt_cmd_set_reply_stream control_stream = {
          .header = {
             .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
@@ -376,9 +509,16 @@ int main(int argc, char **argv)
       submit(&signal, sizeof(signal));
       expect_head(head, end);
       puts("save: undrained ring refused; original worker continued");
+      if (graph)
+         create_deferred_context();
       const struct virgl_renderer_neptune_ring_state first = freeze_rings(metadata, &state.control_reply);
       if (first.head != end || first.reply.position != desc_reply_size)
          return 14;
+      if (graph) {
+         if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph) == 0)
+            return 27;
+         puts("graph-save: deferred context refused while source rings were parked");
+      }
       struct npt_cmd_notify_ring rejected = {
          .header = { .cmd_type = RING_CMD(NOTIFY), .cmd_size = sizeof(rejected) },
          .ring_id = ring_id,
@@ -386,6 +526,8 @@ int main(int argc, char **argv)
       if (!virgl_renderer_submit_cmd(&rejected, context_id, sizeof(rejected) / 4))
          return 15;
       check(virgl_renderer_neptune_checkpoint_rings(context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESUME, &thaw), "thaw after cancel");
+      if (graph)
+         release_object(deferred_id);
       end = enqueue(bytes, end, &get_desc, sizeof(get_desc));
       atomic_store(tail, end);
       notify_ring();
@@ -398,6 +540,17 @@ int main(int argc, char **argv)
           state.control_reply.position != desc_reply_size)
          return 16;
       expect_description(bytes, control_offset);
+      if (graph) {
+         struct virgl_renderer_neptune_d3d11_checkpoint overlaps = state.graph;
+         overlaps.state_resource_id = resource_id;
+         if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &overlaps) == 0)
+            return 29;
+         check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
+               "capture target graph");
+         if (state.graph.object_count != 4 || state.graph.state_size >= sizeof(state.graph_bytes))
+            return 23;
+         memcpy(state.graph_bytes, graph_memory, state.graph.state_size);
+      }
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
             "capture original texture with its ring parked");
       expect_pixels(transfer, initial.texels);
@@ -414,14 +567,45 @@ int main(int argc, char **argv)
       memcpy(transfer, state.texels, sizeof(state.texels));
       expect_pixels(transfer, initial.texels);
 
-      struct virgl_renderer_neptune_texture_state invalid = state.texture;
-      invalid.width = 0;
-      if (virgl_renderer_neptune_transfer_texture(context_id, true, &invalid) == 0)
-         return 7;
-      check(virgl_renderer_neptune_transfer_texture(context_id, true, &state.texture),
-            "restore D3D11 texture");
-      if (virgl_renderer_neptune_transfer_texture(context_id, true, &state.texture) == 0)
-         return 8;
+      if (graph) {
+         if (state.graph.state_size > sizeof(state.graph_bytes))
+            return 24;
+         memcpy(graph_memory, state.graph_bytes, state.graph.state_size);
+         struct virgl_renderer_neptune_d3d11_checkpoint truncated = state.graph;
+         truncated.state_size--;
+         if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, true, &truncated) == 0)
+            return 25;
+
+         /* A trailing byte passes the header checks but must fail after
+          * constructing the objects. The clean image must then load in
+          * this same worker with no staged registrations left behind. */
+         const size_t byte_count_offset = 4 * sizeof(uint32_t);
+         struct virgl_renderer_neptune_d3d11_checkpoint trailing = state.graph;
+         trailing.state_size++;
+         memcpy((uint8_t *)graph_memory + byte_count_offset, &trailing.state_size,
+                sizeof(trailing.state_size));
+         if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, true, &trailing) == 0)
+            return 28;
+         memcpy((uint8_t *)graph_memory + byte_count_offset, &state.graph.state_size,
+                sizeof(state.graph.state_size));
+
+         check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, true, &state.graph),
+               "restore target graph in empty worker");
+         if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, true, &state.graph) == 0)
+            return 26;
+         release_object(view_id);
+         expect_bound_target(bytes);
+      } else {
+         struct virgl_renderer_neptune_texture_state invalid = state.texture;
+         invalid.width = 0;
+         if (virgl_renderer_neptune_transfer_texture(context_id, true, &invalid) == 0)
+            return 7;
+         check(virgl_renderer_neptune_transfer_texture(context_id, true, &state.texture),
+               "restore D3D11 texture");
+         if (virgl_renderer_neptune_transfer_texture(context_id, true, &state.texture) == 0)
+            return 8;
+
+      }
 
       memset(transfer, 0, sizeof(state.texels));
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
@@ -452,7 +636,13 @@ int main(int argc, char **argv)
 
       wait.seqno = checkpoint_seqno;
       end = enqueue(bytes, initial_head, &wait, sizeof(wait));
-      end = enqueue(bytes, end, &resumed, sizeof(resumed));
+      if (graph) {
+         uint64_t clear[8];
+         const size_t size = write_clear_command(clear);
+         end = enqueue(bytes, end, clear, size);
+      } else {
+         end = enqueue(bytes, end, &resumed, sizeof(resumed));
+      }
       end = enqueue(bytes, end, &get_desc, sizeof(get_desc));
       atomic_store(tail, end);
       notify_ring();
@@ -464,11 +654,21 @@ int main(int argc, char **argv)
       expect_description(bytes, reply_offset + 2 * desc_reply_size);
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
             "read D3D11 texture after resumed ring update");
-      expect_pixels(transfer, resumed.texels);
+      if (graph) {
+         uint32_t magenta[texel_count];
+         for (unsigned i = 0; i < texel_count; i++)
+            magenta[i] = 0xffff00ffu;
+         expect_pixels(transfer, magenta);
+         puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
+      } else {
+         expect_pixels(transfer, resumed.texels);
+      }
    }
    printf("%s: ring %u -> %u; reply cursor and D3D11 texture id %u verified\n",
           argv[1], initial_head, end, texture_id);
 
+   if (graph)
+      virgl_renderer_resource_unmap(graph_id);
    virgl_renderer_resource_unmap(checkpoint_id);
    virgl_renderer_resource_unmap(transfer_id);
    virgl_renderer_resource_unmap(resource_id);

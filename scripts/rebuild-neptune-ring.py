@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and exercise Neptune ring and D3D11 texture restore in isolation."""
+"""Build and exercise Neptune ring and DXMT target checkpointing in isolation."""
 
 import argparse
 import json
@@ -20,6 +20,7 @@ CHECKPOINT_SYMBOLS = {
     '_virgl_renderer_neptune_restore_drained_ring',
     '_virgl_renderer_neptune_checkpoint_rings',
     '_virgl_renderer_neptune_transfer_texture',
+    '_virgl_renderer_neptune_checkpoint_d3d11_targets',
 }
 
 
@@ -86,7 +87,8 @@ def main():
             raise ValueError('Baseline code and data differ: ' + member)
 
     patches = [RENDERER / name for name in ('restore-drained-ring.patch',
-                                             'restore-d3d11-texture.patch', 'capture-neptune-rings.patch')]
+                                             'restore-d3d11-texture.patch', 'capture-neptune-rings.patch',
+                                             'checkpoint-d3d11-targets.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:
@@ -160,9 +162,9 @@ def main():
     environment = {**os.environ, 'NPT_BACKEND': 'dxmt', 'RENDER_SERVER_EXEC_PATH': str(server),
                    'NPT_D3D11_LIBRARY_PATH': str(native / 'lib/libdxmt-native.dylib'),
                    'NPT_DXGI_LIBRARY_PATH': str(native / 'lib/libdxmt-native.dylib')}
-    image = out / 'ring.state'
-    for mode in ('save', 'restore'):
-        print(run([probe, mode, image], env=environment, timeout=30).strip())
+    for prefix, filename in (('', 'ring.state'), ('graph-', 'd3d11.state')):
+        for mode in ('save', 'restore'):
+            print(run([probe, prefix + mode, out / filename], env=environment, timeout=30).strip())
     (out / 'receipt.json').write_text(json.dumps({
         'base': {member: digest(native / member) for member in
                  ('lib/libvirglrenderer.1.dylib', 'bin/virgl_render_server')},
@@ -170,6 +172,7 @@ def main():
         'patches': {patch.name: digest(patch) for patch in patches},
         'ring_state_version': pins['ring_state_version'],
         'texture_state_version': pins['texture_state_version'],
+        'd3d11_state_version': pins['d3d11_state_version'],
     }, indent=2) + '\n')
     print(candidate)
 
