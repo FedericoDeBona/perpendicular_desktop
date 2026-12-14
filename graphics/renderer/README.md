@@ -82,10 +82,17 @@ estende il grafo D3D11 alla versione 3. Conserva una texture DXMT locale
 creata con `D3D11_RESOURCE_MISC_SHARED`, preserva il suo layout e riallestisce
 l'export con lo stesso blob ID prima che QEMU lo rivendichi. Il broker
 ricostruisce le proprie identità e consegna nuove copie immutabili.
-Il percorso accetta un solo export per texture. Le texture importate da
-un altro contesto vengono rifiutate finché la ripresa non può ripristinare
-l'alias alla stessa allocazione.
+Il percorso accetta un solo export per texture.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-dello-scanout-neptune-nel-publisher-nativo)
+
+Il [checkpoint delle texture importate](checkpoint-d3d11-aliases.patch)
+porta il grafo alla versione 4. Salva la risorsa VirtIO e il layout di
+ogni texture importata. Il nuovo renderer ricrea prima i proprietari.
+Dopo che QEMU ha inoltrato gli attach, apre nella texture importata lo
+stesso backing del proprietario, anche con dipendenze in entrambe le
+direzioni. Texture con layout e sincronizzazione diversi dal caso DXMT
+lineare qualificato restano fuori dal formato.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-di-texture-condivise-tra-due-worker)
 
 `prepare-native-wire2.py` prepara sorgenti da archivi, generatore e inventari pinned. `package-native-wire2.py` confeziona soltanto gli output della coppia originariamente qualificata; non è il confezionatore universale di host-7. I vecchi adattatori `rebuild-native-renderer.py` e `rebuild-local-graphics.py` richiedono le proprie basi e non aggiornano automaticamente il runtime Wire2 corrente.
 

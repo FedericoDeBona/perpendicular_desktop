@@ -15,6 +15,8 @@
     "src/neptune/npt_ring.h": "7489b8d0f501a8ea1c8d76eabc7dbe9017d504af75a54249c6fbb496d6c38ef3",
     "src/neptune/npt_shared.c": "ade0da3002d154f8f0f73b7e366394ad531b59a022468b1f3d59eef4128b2e4a",
     "src/neptune/npt_shared.h": "9f7f5021636dea2bf0fa372b2d62d5cbfcc6319aee4604c3af1af2a9aab4faea",
+    "src/perp-sync/live.h": "0cd56924e46f0c5d47de6331091a8c80f2ef1b16015c1ce9d531e756beef8ee1",
+    "src/perp-sync/proxy-broker.c": "36098ddadc501471a4bff3bbb920c66357c6f1bd9ef3ad237aa40c16d7d22d86",
     "src/perp-sync/wire1-layout.h": "e4287fdb28e9fe6dc64976e98ca70faec87d14b633dd2ca5b1de3e11605eb10f",
     "src/proxy/proxy_context.c": "7f16fbf2cc8c4783dc6a2ddade3555d81a75719f67967ea3dcb6b56a92175300",
     "src/proxy/proxy_context.h": "3064ee99e8068e6fdbb40c47f8608fdaa4ccf41d21b28d5e569a6059f0bbaf1c",
@@ -24,7 +26,7 @@
   },
   "dxmt_native_header": "6a6f4e5528dab829911dd0261079aebea0a03289aaaf5ee66898db7b0d3b7422",
   "texture_state_version": 1,
-  "d3d11_state_version": 3,
+  "d3d11_state_version": 4,
   "shader_fixture": {
     "checkpoint-vs.dxbc": "05d0bcb70b1fabc9b0dc0cba24b3339cad62919e3ee223ca028bf5e657f46c9c",
     "checkpoint-ps.dxbc": "0d86e9e8fdbda1e1b7a72e610e44b80b4146bdd3a6c4fdfe3b56f8407537e96c"

@@ -102,11 +102,19 @@ mappature e il grafo prima di ricollegare i ring e riprendere la CPU.
 Lo stato è limitato a `mode=cpr-reboot` sullo stesso host.
 [Riferimento CPR](https://www.qemu.org/docs/master/devel/migration/CPR.html#cpr-reboot)
 
-La [seconda patch](neptune-shared-scanout.patch) porta lo schema alla
-versione 2. Il renderer ricrea la texture condivisa dal grafo e la esporta
+La [seconda patch](neptune-shared-scanout.patch) integra lo scanout.
+Il renderer ricrea la texture condivisa dal grafo e la esporta
 con lo stesso blob ID. QEMU riaggancia la risorsa PCI e seleziona lo stesso
 scanout attraverso il broker nativo. Il publisher può consegnare l'immagine
 salvata mentre la CPU guest è ancora ferma.
+
+La [patch delle texture importate](neptune-shared-aliases.patch) porta
+VMState alla versione 3. Prima di leggere i pixel, QEMU parcheggia tutte le
+code e attende il completamento del lavoro GPU in ogni contesto. In
+ripresa ricrea prima i proprietari e gli export, poi inoltra gli attach
+e ricostruisce le texture importate con gli stessi ID. I due contesti
+possono importare l'uno dall'altro. Viene conservata anche la revoca
+del broker per le risorse che hanno avuto un import attivo.
 
 Al comando di build aggiungi `--neptune-renderer` con l'output della
 [ricetta del renderer](../../graphics/renderer/README.md#ricostruzione-e-verifica)
@@ -124,13 +132,13 @@ Nel profilo di prova, imposta `PERP_NEPTUNE_VMSTATE=1`,
 `PERP_NEPTUNE_CHECKPOINT_D3D11=1` e `RENDER_SERVER_EXEC_PATH` con il worker
 della candidata in entrambi i processi QEMU. Per lo scanout usa il normale
 display accelerato con `PERP_NEPTUNE_SCANOUT_BROKER=1` e publisher nativo.
-Il salvataggio rifiuta code in attesa, cursori grafici attivi, scanout
-fuori formato e risorse condivise con un secondo contesto. La prova usa
-`virtio-ramfb-gl`, una texture DXMT condivisibile con un solo proprietario e
-il trasporto nativo con verifica delle identità e conferma della lettura.
-Restano da qualificare con Windows le texture importate tra processi,
-gli altri oggetti D3D11 del desktop e la ripresa nella VM principale.
-[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-dello-scanout-neptune-nel-publisher-nativo)
+Il salvataggio rifiuta code in attesa, cursori grafici attivi e scanout
+fuori formato. La prova usa `virtio-ramfb-gl`, due contesti che importano
+texture DXMT l'uno dall'altro e una risorsa separata per il display. Il
+trasporto nativo verifica le identità e conferma la lettura del fotogramma.
+Restano da qualificare gli oggetti effettivi del desktop Windows, lo
+stato del cursore e la ripresa nella VM principale.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-di-texture-condivise-tra-due-worker)
 
 ## Esperimenti storici con Windows S4
 

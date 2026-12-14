@@ -1,0 +1,515 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index b3883a5..5c1f930 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -8,6 +8,7 @@
+ #define PERP_MAX_BLOB_SIZE (128 * MiB)
+ #define PERP_MAX_BLOB_TOTAL (512 * MiB)
+ #define PERP_GRAPH_CAPACITY (128 * MiB)
++#define PERP_MAX_GRAPH_TOTAL (512 * MiB)
+ #define PERP_RING_CAPACITY (64 * KiB)
+ #define PERP_CONTEXT_NEPTUNE 7
+ 
+@@ -247,106 +248,179 @@ static int perp_virgl_write_context_blobs(QEMUFile *f, VirtIOGPU *g, uint32_t ct
+     return qemu_file_get_error(f);
+ }
+ 
+-static int perp_virgl_checkpoint_context(QEMUFile *f, VirtIOGPU *g, uint32_t id,
+-                                         bool restore, uint64_t *total)
++typedef struct PerpVirglCheckpointContext {
++    uint32_t id;
++    bool parked;
++    struct virgl_renderer_neptune_ring_checkpoint rings;
++    struct virgl_renderer_neptune_ring_state *records;
++    uint32_t *attachments;
++    uint32_t attachment_count;
++} PerpVirglCheckpointContext;
++
++static void perp_virgl_clear_checkpoint_context(void *data)
+ {
+-    struct virgl_renderer_neptune_ring_checkpoint rings = {
+-        .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION,
+-    };
+-    struct virgl_renderer_neptune_d3d11_checkpoint graph = {
+-        .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
+-    };
+-    void *ring_data, *graph_data;
+-    size_t max_rings = PERP_RING_CAPACITY / sizeof(struct virgl_renderer_neptune_ring_state);
+-    uint64_t graph_capacity = PERP_GRAPH_CAPACITY;
+-    int ret;
++    PerpVirglCheckpointContext *context = data;
++    g_free(context->records);
++    g_free(context->attachments);
++}
+ 
+-    if (restore) {
+-        uint32_t count = qemu_get_be32(f);
+-        if (count > PERP_MAX_BLOBS) {
+-            return -EINVAL;
+-        }
+-        for (unsigned i = 0; i < count; i++) {
+-            ret = perp_virgl_read_blob(f, g, id, total);
+-            if (ret) {
+-                return ret;
+-            }
+-        }
+-        graph.state_size = qemu_get_be64(f);
+-        rings.ring_count = qemu_get_be32(f);
+-        if (!graph.state_size || graph.state_size > graph_capacity ||
+-            rings.ring_count > max_rings ||
+-            qemu_get_buffer(f, (uint8_t *)&rings.control_reply, sizeof(rings.control_reply)) !=
+-                sizeof(rings.control_reply)) {
+-            return -EINVAL;
++static int perp_virgl_park(VirtIOGPU *g, PerpVirglCheckpointContext *context)
++{
++    void *data;
++    uint32_t scratch = 0;
++    int ret = perp_virgl_scratch(g, context->id, PERP_RING_CAPACITY, 0, &scratch, &data);
++    if (ret) {
++        return ret;
++    }
++    context->rings.version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION;
++    context->rings.state_resource_id = scratch;
++    ret = virgl_renderer_neptune_checkpoint_rings(
++        context->id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE, &context->rings);
++    if (!ret) {
++        size_t bytes = (size_t)context->rings.ring_count * sizeof(*context->records);
++        context->parked = true;
++        if (bytes <= PERP_RING_CAPACITY) {
++            context->records = g_memdup2(data, bytes);
++        } else {
++            ret = -EINVAL;
+         }
+-        graph_capacity = ROUND_UP(graph.state_size, qemu_real_host_page_size());
+     }
++    perp_virgl_free_scratch(scratch);
++    context->rings.state_resource_id = 0;
++    return ret;
++}
+ 
+-    ret = perp_virgl_scratch(g, id, PERP_RING_CAPACITY, 0,
+-                            &rings.state_resource_id, &ring_data);
++static int perp_virgl_resume(PerpVirglCheckpointContext *context)
++{
++    if (!context->parked) {
++        return 0;
++    }
++    int ret = virgl_renderer_neptune_checkpoint_rings(
++        context->id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESUME, &context->rings);
+     if (ret) {
+-        return ret;
++        error_report("Neptune context %" PRIu32 " could not leave checkpoint: %d",
++                     context->id, ret);
+     }
+-    ret = perp_virgl_scratch(g, id, graph_capacity, rings.state_resource_id,
+-                            &graph.state_resource_id, &graph_data);
++    return ret;
++}
++
++static int perp_virgl_write_context(QEMUFile *f, VirtIOGPU *g,
++                                    PerpVirglCheckpointContext *context, uint64_t *graph_total)
++{
++    struct virgl_renderer_neptune_d3d11_checkpoint graph = {
++        .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
++    };
++    void *data;
++    int ret = perp_virgl_scratch(g, context->id, PERP_GRAPH_CAPACITY, 0,
++                                  &graph.state_resource_id, &data);
+     if (ret) {
+-        goto out;
++        return ret;
+     }
+ 
+-    if (restore) {
+-        size_t ring_count = rings.ring_count; /* RESTORE_CONTROL updates the request. */
+-        size_t ring_bytes = ring_count * sizeof(struct virgl_renderer_neptune_ring_state);
+-        if (qemu_get_buffer(f, ring_data, ring_bytes) != ring_bytes ||
+-            qemu_get_buffer(f, graph_data, graph.state_size) != graph.state_size) {
+-            ret = -EIO;
+-            goto out;
+-        }
+-        ret = virgl_renderer_neptune_checkpoint_d3d11_targets(id, true, &graph);
++    ret = virgl_renderer_neptune_checkpoint_d3d11_targets(context->id, false, &graph);
++    if (!ret && (!graph.state_size || graph.state_size > PERP_GRAPH_CAPACITY ||
++                 graph.state_size > PERP_MAX_GRAPH_TOTAL - *graph_total)) {
++        ret = -EINVAL;
++    }
++    if (!ret) {
++        ret = perp_virgl_write_context_blobs(f, g, context->id);
++    }
++    if (!ret) {
++        size_t ring_bytes = context->rings.ring_count * sizeof(*context->records);
++        *graph_total += graph.state_size;
++        qemu_put_be64(f, graph.state_size);
++        qemu_put_be32(f, context->rings.ring_count);
++        qemu_put_buffer(f, (uint8_t *)&context->rings.control_reply,
++                        sizeof(context->rings.control_reply));
++        qemu_put_buffer(f, (uint8_t *)context->records, ring_bytes);
++        qemu_put_buffer(f, data, graph.state_size);
++        ret = qemu_file_get_error(f);
++    }
++    perp_virgl_free_scratch(graph.state_resource_id);
++    return ret;
++}
++
++static int perp_virgl_read_context(QEMUFile *f, VirtIOGPU *g,
++                                   PerpVirglCheckpointContext *context,
++                                   uint64_t *total, uint64_t *graph_total)
++{
++    struct virgl_renderer_neptune_d3d11_checkpoint graph = {
++        .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
++        .phase = VIRGL_RENDERER_NEPTUNE_D3D11_PREPARE,
++    };
++    void *data;
++    int ret;
++    uint32_t count = qemu_get_be32(f);
++    if (count > PERP_MAX_BLOBS) {
++        return -EINVAL;
++    }
++    for (unsigned i = 0; i < count; i++) {
++        ret = perp_virgl_read_blob(f, g, context->id, total);
+         if (ret) {
+-            goto out;
+-        }
+-        ret = virgl_renderer_neptune_checkpoint_rings(
+-            id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL, &rings);
+-        for (size_t i = 0; !ret && i < ring_count; i++) {
+-            const struct virgl_renderer_neptune_ring_state *records = ring_data;
+-            ret = virgl_renderer_neptune_restore_drained_ring(id, &records[i]);
++            return ret;
+         }
++    }
++    graph.state_size = qemu_get_be64(f);
++    context->rings.version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION;
++    context->rings.ring_count = qemu_get_be32(f);
++    size_t ring_bytes = context->rings.ring_count * sizeof(*context->records);
++    if (!graph.state_size || graph.state_size > PERP_GRAPH_CAPACITY ||
++        graph.state_size > PERP_MAX_GRAPH_TOTAL - *graph_total ||
++        ring_bytes > PERP_RING_CAPACITY ||
++        qemu_get_buffer(f, (uint8_t *)&context->rings.control_reply,
++                        sizeof(context->rings.control_reply)) != sizeof(context->rings.control_reply)) {
++        return -EINVAL;
++    }
++    *graph_total += graph.state_size;
++    context->records = g_malloc(ring_bytes);
++    if (qemu_get_buffer(f, (uint8_t *)context->records, ring_bytes) != ring_bytes) {
++        return -EIO;
++    }
++    uint64_t capacity = ROUND_UP(graph.state_size, qemu_real_host_page_size());
++    ret = perp_virgl_scratch(g, context->id, capacity, 0, &graph.state_resource_id, &data);
++    if (ret) {
++        return ret;
++    }
++    if (qemu_get_buffer(f, data, graph.state_size) != graph.state_size) {
++        ret = -EIO;
+     } else {
+-        ret = virgl_renderer_neptune_checkpoint_rings(
+-            id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE, &rings);
+-        if (ret) {
+-            goto out;
+-        }
+-
+-        ret = virgl_renderer_neptune_checkpoint_d3d11_targets(id, false, &graph);
+-        if (!ret && (rings.ring_count > max_rings ||
+-                    !graph.state_size || graph.state_size > graph_capacity)) {
++        ret = virgl_renderer_neptune_checkpoint_d3d11_targets(context->id, true, &graph);
++        if (!ret && (graph.attachment_count > PERP_MAX_BLOBS ||
++                     graph.attachment_count * sizeof(uint32_t) > capacity)) {
+             ret = -EINVAL;
+         }
+         if (!ret) {
+-            ret = perp_virgl_write_context_blobs(f, g, id);
++            context->attachment_count = graph.attachment_count;
++            context->attachments = g_memdup2(data, graph.attachment_count * sizeof(uint32_t));
+         }
+-        if (!ret) {
+-            size_t ring_bytes = rings.ring_count * sizeof(struct virgl_renderer_neptune_ring_state);
+-            qemu_put_be64(f, graph.state_size);
+-            qemu_put_be32(f, rings.ring_count);
+-            qemu_put_buffer(f, (uint8_t *)&rings.control_reply, sizeof(rings.control_reply));
+-            qemu_put_buffer(f, ring_data, ring_bytes);
+-            qemu_put_buffer(f, graph_data, graph.state_size);
+-            ret = qemu_file_get_error(f);
++    }
++    perp_virgl_free_scratch(graph.state_resource_id);
++    return ret;
++}
++
++static int perp_virgl_finish_context(VirtIOGPU *g, PerpVirglCheckpointContext *context)
++{
++    for (unsigned i = 0; i < context->attachment_count; i++) {
++        uint32_t id = context->attachments[i];
++        struct virtio_gpu_virgl_resource *res = virtio_gpu_virgl_find_resource(g, id);
++        if (!res || !perp_virgl_supported_blob(res) || context->id == res->perp_shm_context) {
++            return -EINVAL;
+         }
+-        int resume = virgl_renderer_neptune_checkpoint_rings(
+-            id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESUME, &rings);
+-        if (resume) {
+-            error_report("Neptune context %" PRIu32 " could not leave checkpoint: %d", id, resume);
+-            ret = resume;
++        virgl_renderer_ctx_attach_resource(context->id, id);
++    }
++    struct virgl_renderer_neptune_d3d11_checkpoint graph = {
++        .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
++        .phase = VIRGL_RENDERER_NEPTUNE_D3D11_FINISH,
++    };
++    int ret = virgl_renderer_neptune_checkpoint_d3d11_targets(context->id, true, &graph);
++    if (!ret) {
++        size_t count = context->rings.ring_count;
++        ret = virgl_renderer_neptune_checkpoint_rings(
++            context->id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL, &context->rings);
++        for (size_t i = 0; !ret && i < count; i++) {
++            ret = virgl_renderer_neptune_restore_drained_ring(context->id, &context->records[i]);
+         }
+     }
+-
+-out:
+-    perp_virgl_free_scratch(graph.state_resource_id);
+-    perp_virgl_free_scratch(rings.state_resource_id);
+     return ret;
+ }
+ 
+@@ -357,6 +431,7 @@ static bool perp_virgl_scanout_valid(VirtIOGPU *g, struct virtio_gpu_set_scanout
+     const struct virtio_gpu_rect *r = &ss->r;
+     return ss->scanout_id == 0 && g->parent_obj.conf.max_outputs == 1 &&
+         res && res->perp_export_blob && perp_virgl_supported_blob(res) &&
++        !perp_live_checkpoint_is_tainted(ss->resource_id) &&
+         r->width >= 16 && r->height >= 16 &&
+         r->width <= ss->width && r->height <= ss->height &&
+         r->x <= ss->width - r->width && r->y <= ss->height - r->height &&
+@@ -388,6 +463,7 @@ static int perp_virgl_write_exports(QEMUFile *f, VirtIOGPU *g)
+         qemu_put_be32(f, res->perp_export_flags);
+         qemu_put_be64(f, res->perp_export_blob);
+         qemu_put_be64(f, base->blob_size);
++        qemu_put_byte(f, perp_live_checkpoint_is_tainted(base->resource_id));
+     }
+     return qemu_file_get_error(f);
+ }
+@@ -405,8 +481,9 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+     args.blob_flags = qemu_get_be32(f);
+     args.blob_id = qemu_get_be64(f);
+     args.size = qemu_get_be64(f);
++    unsigned tainted = qemu_get_byte(f);
+ 
+-    if (!args.res_handle || virtio_gpu_find_resource(g, args.res_handle) ||
++    if (tainted > 1 || !args.res_handle || virtio_gpu_find_resource(g, args.res_handle) ||
+         !perp_virgl_find_context(args.ctx_id) || !args.blob_id || !args.size ||
+         args.size > PERP_MAX_BLOB_SIZE || args.size > PERP_MAX_BLOB_TOTAL - *total ||
+         !perp_virgl_export_flags_valid(args.blob_flags) || qemu_file_get_error(f)) {
+@@ -418,6 +495,9 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+         return ret;
+     }
+     ret = virgl_renderer_resource_get_info(args.res_handle, &info);
++    if (!ret && tainted && !perp_live_checkpoint_restore_taint(args.res_handle)) {
++        ret = -EINVAL;
++    }
+     if (ret) {
+         virgl_renderer_resource_unref(args.res_handle);
+         return ret;
+@@ -491,7 +571,7 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     void *row;
+     struct virtio_gpu_simple_resource *base;
+     unsigned nr_blobs = 0;
+-    uint64_t total = 0;
++    uint64_t total = 0, graph_total = 0;
+     unsigned nr_ctx = perp_virgl_contexts ? g_hash_table_size(perp_virgl_contexts) : 0;
+     int ret;
+ 
+@@ -528,9 +608,8 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+         total += base->blob_size;
+     }
+ 
+-    qemu_put_byte(f, gl->renderer_state == RS_INITED);
+-    qemu_put_be32(f, b->virtio_config.events_read);
+-    qemu_put_be32(f, nr_ctx);
++    g_autoptr(GArray) contexts = g_array_sized_new(false, true, sizeof(PerpVirglCheckpointContext), nr_ctx);
++    g_array_set_clear_func(contexts, perp_virgl_clear_checkpoint_context);
+     if (nr_ctx) {
+         g_hash_table_iter_init(&iter, perp_virgl_contexts);
+         while (g_hash_table_iter_next(&iter, NULL, &row)) {
+@@ -541,6 +620,39 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+                              ctx->id, ctx->flags);
+                 return -ENOTSUP;
+             }
++            PerpVirglCheckpointContext context = { .id = ctx->id };
++            g_array_append_val(contexts, context);
++        }
++    }
++
++    ret = 0;
++    for (unsigned i = 0; i < nr_ctx && !ret; i++) {
++        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        ret = perp_virgl_park(g, context);
++        if (ret) {
++            error_report("Neptune checkpoint could not park context %" PRIu32 ": %d", context->id, ret);
++        }
++    }
++    for (unsigned i = 0; i < nr_ctx && !ret; i++) {
++        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        struct virgl_renderer_neptune_d3d11_checkpoint graph = {
++            .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
++            .phase = VIRGL_RENDERER_NEPTUNE_D3D11_QUIESCE,
++        };
++        ret = virgl_renderer_neptune_checkpoint_d3d11_targets(context->id, false, &graph);
++        if (ret) {
++            error_report("Neptune checkpoint could not drain GPU work for context %" PRIu32 ": %d",
++                         context->id, ret);
++        }
++    }
++
++    if (!ret) {
++        qemu_put_byte(f, gl->renderer_state == RS_INITED);
++        qemu_put_be32(f, b->virtio_config.events_read);
++        qemu_put_be32(f, nr_ctx);
++        for (unsigned i = 0; i < nr_ctx; i++) {
++            PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++            PerpVirglContext *ctx = perp_virgl_find_context(context->id);
+             qemu_put_be32(f, ctx->id);
+             qemu_put_be32(f, ctx->flags);
+             qemu_put_be32(f, ctx->name_length);
+@@ -548,28 +660,27 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+         }
+     }
+ 
+-    /*
+-     * Guest is stopped and no virtqueue commands are pending. Capture each
+-     * renderer context before copying its SHM so the saved cursors and
+-     * completed replies match the contents visible through the PCI BAR.
+-     * Workers are unparked individually even on capture failure.
+-     */
+-    if (nr_ctx) {
+-        g_hash_table_iter_init(&iter, perp_virgl_contexts);
+-        while (g_hash_table_iter_next(&iter, NULL, &row)) {
+-            PerpVirglContext *ctx = row;
+-            ret = perp_virgl_checkpoint_context(f, g, ctx->id, false, NULL);
+-            if (ret) {
+-                error_report("Neptune checkpoint refused for context %" PRIu32 ": %d", ctx->id, ret);
+-                return ret;
+-            }
++    for (unsigned i = 0; i < nr_ctx && !ret; i++) {
++        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        ret = perp_virgl_write_context(f, g, context, &graph_total);
++        if (ret) {
++            error_report("Neptune checkpoint refused for context %" PRIu32 ": %d", context->id, ret);
+         }
+     }
+-    ret = perp_virgl_write_exports(f, g);
++    if (!ret) {
++        ret = perp_virgl_write_exports(f, g);
++    }
+     if (!ret) {
+         perp_virgl_write_scanout(f, b);
+         ret = qemu_file_get_error(f);
+     }
++    for (unsigned i = 0; i < nr_ctx; i++) {
++        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        int resume = perp_virgl_resume(context);
++        if (!ret) {
++            ret = resume;
++        }
++    }
+     return ret;
+ }
+ 
+@@ -580,8 +691,7 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+     uint32_t initialized = qemu_get_byte(f);
+     uint32_t events = qemu_get_be32(f);
+     uint32_t nr_ctx = qemu_get_be32(f);
+-    uint32_t ids[PERP_MAX_CONTEXTS];
+-    uint64_t total = 0;
++    uint64_t total = 0, graph_total = 0;
+     int ret;
+ 
+     if (!perp_virgl_checkpoint_mode(g) || gl->renderer_state != RS_START ||
+@@ -596,6 +706,8 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+         }
+         gl->renderer_state = RS_INITED;
+     }
++    g_autoptr(GArray) contexts = g_array_sized_new(false, true, sizeof(PerpVirglCheckpointContext), nr_ctx);
++    g_array_set_clear_func(contexts, perp_virgl_clear_checkpoint_context);
+     for (unsigned i = 0; i < nr_ctx; i++) {
+         uint32_t id = qemu_get_be32(f);
+         uint32_t flags = qemu_get_be32(f);
+@@ -611,12 +723,14 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+             return ret;
+         }
+         perp_virgl_record_context(g, id, flags, length, name);
+-        ids[i] = id;
++        PerpVirglCheckpointContext context = { .id = id };
++        g_array_append_val(contexts, context);
+     }
+     for (unsigned i = 0; i < nr_ctx; i++) {
+-        ret = perp_virgl_checkpoint_context(f, g, ids[i], true, &total);
++        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        ret = perp_virgl_read_context(f, g, context, &total, &graph_total);
+         if (ret) {
+-            error_report("Neptune restore refused for context %" PRIu32 ": %d", ids[i], ret);
++            error_report("Neptune restore could not prepare context %" PRIu32 ": %d", context->id, ret);
+             return ret;
+         }
+     }
+@@ -630,6 +744,14 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+             return ret;
+         }
+     }
++    for (unsigned i = 0; i < nr_ctx; i++) {
++        PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        ret = perp_virgl_finish_context(g, context);
++        if (ret) {
++            error_report("Neptune restore could not finish context %" PRIu32 ": %d", context->id, ret);
++            return ret;
++        }
++    }
+     VIRTIO_GPU_BASE(g)->virtio_config.events_read = events;
+     return perp_virgl_read_scanout(f, g);
+ }
+diff --git a/hw/display/virtio-gpu-gl.c b/hw/display/virtio-gpu-gl.c
+index 468e9e7..419609b 100644
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -171,8 +171,8 @@ void perp_virgl_clear_contexts(void);
+ 
+ static const VMStateDescription vmstate_perp_neptune = {
+     .name = "virtio-gpu/neptune",
+-    .version_id = 2,
+-    .minimum_version_id = 2,
++    .version_id = 3,
++    .minimum_version_id = 3,
+     .fields = (const VMStateField[]) {
+         VMSTATE_VIRTIO_DEVICE,
+         {
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index 9457d3d..73659f9 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -584,6 +584,8 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+ 
+ /* Private broker export also used by qemu-native-sync.m. */
+ bool perp_live_scanout_select(uint32_t resource);
++bool perp_live_checkpoint_is_tainted(uint32_t resource);
++bool perp_live_checkpoint_restore_taint(uint32_t resource);
+ static bool perp_virgl_resume_scanout(VirtIOGPU *g, struct virtio_gpu_set_scanout_blob *ss);
+ 
+ #include "perp-neptune-checkpoint.inc"
+@@ -919,10 +921,7 @@ static void virgl_cmd_ctx_attach_resource(VirtIOGPU *g,
+                                         att_res.resource_id);
+ 
+     virgl_renderer_ctx_attach_resource(att_res.hdr.ctx_id, att_res.resource_id);
+-    struct virtio_gpu_virgl_resource *r = virtio_gpu_virgl_find_resource(g, att_res.resource_id);
+-    if (r && r->perp_shm_context != att_res.hdr.ctx_id) {
+-        r->perp_shm_context = 0;
+-    }
++
+ }
+ 
+ static void virgl_cmd_ctx_detach_resource(VirtIOGPU *g,
+@@ -936,7 +935,7 @@ static void virgl_cmd_ctx_detach_resource(VirtIOGPU *g,
+ 
+     virgl_renderer_ctx_detach_resource(det_res.hdr.ctx_id, det_res.resource_id);
+     struct virtio_gpu_virgl_resource *r = virtio_gpu_virgl_find_resource(g, det_res.resource_id);
+-    if (r) {
++    if (r && r->perp_shm_context == det_res.hdr.ctx_id) {
+         r->perp_shm_context = 0;
+     }
+ }
