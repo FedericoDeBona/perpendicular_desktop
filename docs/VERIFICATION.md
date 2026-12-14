@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa del contesto di copia GDI
+
+- **Traccia Windows.** Su una copia APFS, il contesto 6 nasce con il nome `virgl-gdi-blt`, allega due superfici, poi altre due, e le stacca tutte. La traccia dall’avvio registra 74 submit da 56 byte. Il sorgente conservato del driver usa `VIRGL_CCMD_RESOURCE_COPY_REGION` e la candidata verifica l’opcode effettivo, i risultati del renderer e gli attachment rimasti.
+- **Prova mirata, PASS circoscritto.** La [ricetta](../memory/qemu/HIBERNATION.md#checkpoint-accelerato-neptune-in-una-vm-di-prova) ricostruisce QEMU `67605b12…` e valida lo schema v5. Nel guest ARM il contesto VirGL2 84 copia tra due risorse e le rilascia. Dopo l’uscita di QEMU e di tutti i processi renderer, il guest esegue un’altra copia usando lo stesso ID. Il nuovo salvataggio riesce, la superficie DXMT condivisa conserva le scritture attraverso i due worker e lo scanout nativo consegna il fotogramma nuovo. Un comando VirGL2 diverso dalla copia fa rifiutare la cattura con il contesto 84 indicato.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot e programma D3D11 ARM64 attivo, la candidata supera i controlli delle risorse e dei contesti, il parcheggio delle code e il completamento GPU. La cattura del grafo Neptune 61 fallisce con `-22` in 13,829 s. Dopo il rifiuto QMP riporta la VM in esecuzione e il publisher consegna il fotogramma 4 a 3840×2160. La main conserva il runtime ordinario e il QCOW2 originale. I log della traccia, del riavvio ARM e del rifiuto Windows sono conservati localmente in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Checkpoint degli export staccati dal creatore
 
 - **Componenti.** La [ricetta](../memory/qemu/HIBERNATION.md#checkpoint-accelerato-neptune-in-una-vm-di-prova) ricostruisce QEMU `656b9e93…` dalla .114 canonica `bde52744…` e dalla coppia renderer/server `2dad0314…` e `172e2384…`. Il nuovo stato QEMU è v4 e il grafo D3D11 resta v4.

@@ -1,0 +1,307 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index 8498dc6..76c5adb 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -16,4 +16,6 @@ typedef struct PerpVirglContext {
+     uint32_t id, flags, name_length;
+     char name[64];
++    GHashTable *copy_attachments;
++    bool copy_has_state;
+ } PerpVirglContext;
+ 
+@@ -31,4 +33,17 @@ static bool perp_virgl_export_flags_valid(uint32_t flags)
+ }
+ 
++static bool perp_virgl_is_neptune(const PerpVirglContext *context)
++{
++    return context &&
++        (context->flags & VIRTIO_GPU_CONTEXT_INIT_CAPSET_ID_MASK) == PERP_CONTEXT_NEPTUNE;
++}
++
++static void perp_virgl_free_context(void *data)
++{
++    PerpVirglContext *context = data;
++    g_clear_pointer(&context->copy_attachments, g_hash_table_unref);
++    g_free(context);
++}
++
+ static void perp_virgl_record_context(VirtIOGPU *g, uint32_t id, uint32_t flags,
+                                        uint32_t name_length, const char *name)
+@@ -39,5 +54,5 @@ static void perp_virgl_record_context(VirtIOGPU *g, uint32_t id, uint32_t flags,
+     if (!perp_virgl_contexts) {
+         perp_virgl_contexts = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+-                                                    NULL, g_free);
++                                                    NULL, perp_virgl_free_context);
+     }
+     if (g_hash_table_contains(perp_virgl_contexts, GUINT_TO_POINTER(id))) {
+@@ -49,4 +64,7 @@ static void perp_virgl_record_context(VirtIOGPU *g, uint32_t id, uint32_t flags,
+     ctx->name_length = MIN(name_length, sizeof(ctx->name));
+     memcpy(ctx->name, name, ctx->name_length);
++    if (flags == VIRTIO_GPU_CAPSET_VIRGL2) {
++        ctx->copy_attachments = g_hash_table_new(g_direct_hash, g_direct_equal);
++    }
+     g_hash_table_insert(perp_virgl_contexts, GUINT_TO_POINTER(id), ctx);
+ }
+@@ -58,4 +76,56 @@ static PerpVirglContext *perp_virgl_find_context(uint32_t id)
+ }
+ 
++static void perp_virgl_track_copy_work(uint32_t id, const uint32_t *words,
++                                        size_t bytes, int ret)
++{
++    PerpVirglContext *context = perp_virgl_find_context(id);
++    const size_t copy_words = VIRGL_CMD_RESOURCE_COPY_REGION_SIZE + 1;
++    const uint32_t header = VIRGL_CMD0(VIRGL_CCMD_RESOURCE_COPY_REGION, 0,
++                                       VIRGL_CMD_RESOURCE_COPY_REGION_SIZE);
++
++    if (!context || !context->copy_attachments || context->copy_has_state) {
++        return;
++    }
++    if (ret || bytes % (copy_words * sizeof(*words))) {
++        context->copy_has_state = true;
++        return;
++    }
++    for (size_t i = 0; i < bytes / sizeof(*words); i += copy_words) {
++        if (words[i] != header) {
++            context->copy_has_state = true;
++            return;
++        }
++    }
++}
++
++static void perp_virgl_track_copy_attachment(uint32_t id, uint32_t res, bool attached)
++{
++    PerpVirglContext *context = perp_virgl_find_context(id);
++    if (!context || !context->copy_attachments) {
++        return;
++    }
++    if (attached) {
++        g_hash_table_add(context->copy_attachments, GUINT_TO_POINTER(res));
++    } else {
++        g_hash_table_remove(context->copy_attachments, GUINT_TO_POINTER(res));
++    }
++}
++
++static void perp_virgl_forget_resource_attachment(uint32_t id)
++{
++    GHashTableIter iter;
++    void *row;
++    if (!perp_virgl_contexts) {
++        return;
++    }
++    g_hash_table_iter_init(&iter, perp_virgl_contexts);
++    while (g_hash_table_iter_next(&iter, NULL, &row)) {
++        PerpVirglContext *context = row;
++        if (context->copy_attachments) {
++            g_hash_table_remove(context->copy_attachments, GUINT_TO_POINTER(id));
++        }
++    }
++}
++
+ static int perp_virgl_new_shm(uint32_t id, uint32_t ctx, uint64_t size)
+ {
+@@ -125,5 +195,6 @@ static bool perp_virgl_supported_blob(struct virtio_gpu_virgl_resource *res)
+     bool detached_export = res->perp_export_blob && res->perp_owner_detached &&
+         !res->perp_backing_changed && !res->perp_shm_context;
+-    return (detached_export || perp_virgl_find_context(res->perp_shm_context)) &&
++    return (detached_export ||
++            perp_virgl_is_neptune(perp_virgl_find_context(res->perp_shm_context))) &&
+         size && size <= PERP_MAX_BLOB_SIZE && !res->base.iov_cnt &&
+         !res->unref_cmd && !res->map_blocked && (!res->perp_export_blob || !res->mr) &&
+@@ -269,4 +340,5 @@ static int perp_virgl_write_context_blobs(QEMUFile *f, VirtIOGPU *g, uint32_t ct
+ typedef struct PerpVirglCheckpointContext {
+     uint32_t id;
++    bool neptune;
+     bool parked;
+     struct virgl_renderer_neptune_ring_checkpoint rings;
+@@ -566,5 +638,5 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+ 
+     if (tainted > 1 || !args.res_handle || virtio_gpu_find_resource(g, args.res_handle) ||
+-        (args.ctx_id ? !perp_virgl_find_context(args.ctx_id) : !tainted) ||
++        (args.ctx_id ? !perp_virgl_is_neptune(perp_virgl_find_context(args.ctx_id)) : !tainted) ||
+         !args.blob_id || !args.size ||
+         args.size > PERP_MAX_BLOB_SIZE || bytes > PERP_MAX_BLOB_TOTAL - *total ||
+@@ -719,11 +791,16 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+         while (g_hash_table_iter_next(&iter, NULL, &row)) {
+             PerpVirglContext *ctx = row;
+-            if (!ctx->id ||
+-                (ctx->flags & VIRTIO_GPU_CONTEXT_INIT_CAPSET_ID_MASK) != PERP_CONTEXT_NEPTUNE) {
++            bool neptune = perp_virgl_is_neptune(ctx);
++            /* The GDI copy context only moves pixels between resources. Once
++             * the resources are detached, it has no objects or bindings to
++             * rebuild. Every other submitted command requires a real encoder. */
++            bool drained_copy = ctx->copy_attachments && !ctx->copy_has_state &&
++                !g_hash_table_size(ctx->copy_attachments);
++            if (!ctx->id || (!neptune && !drained_copy)) {
+                 error_report("Neptune checkpoint cannot preserve context %" PRIu32 " capset %#x",
+                              ctx->id, ctx->flags);
+                 return -ENOTSUP;
+             }
+-            PerpVirglCheckpointContext context = { .id = ctx->id };
++            PerpVirglCheckpointContext context = { .id = ctx->id, .neptune = neptune };
+             g_array_append_val(contexts, context);
+         }
+@@ -733,4 +810,7 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     for (unsigned i = 0; i < nr_ctx && !ret; i++) {
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        if (!context->neptune) {
++            continue;
++        }
+         ret = perp_virgl_park(g, context);
+         if (ret) {
+@@ -740,4 +820,7 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     for (unsigned i = 0; i < nr_ctx && !ret; i++) {
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        if (!context->neptune) {
++            continue;
++        }
+         struct virgl_renderer_neptune_d3d11_checkpoint graph = {
+             .version = VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION,
+@@ -767,4 +850,7 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     for (unsigned i = 0; i < nr_ctx && !ret; i++) {
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        if (!context->neptune) {
++            continue;
++        }
+         ret = perp_virgl_write_context(f, g, context, &graph_total);
+         if (ret) {
+@@ -818,6 +904,7 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+         uint32_t length = qemu_get_be32(f);
+         char name[64] = { 0 };
++        bool neptune = flags == PERP_CONTEXT_NEPTUNE;
+         if (!id || perp_virgl_find_context(id) ||
+-            (flags & VIRTIO_GPU_CONTEXT_INIT_CAPSET_ID_MASK) != PERP_CONTEXT_NEPTUNE ||
++            (!neptune && flags != VIRTIO_GPU_CAPSET_VIRGL2) ||
+             length > sizeof(name) || qemu_get_buffer(f, (uint8_t *)name, length) != length) {
+             return -EINVAL;
+@@ -828,9 +915,12 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+         }
+         perp_virgl_record_context(g, id, flags, length, name);
+-        PerpVirglCheckpointContext context = { .id = id };
++        PerpVirglCheckpointContext context = { .id = id, .neptune = neptune };
+         g_array_append_val(contexts, context);
+     }
+     for (unsigned i = 0; i < nr_ctx; i++) {
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        if (!context->neptune) {
++            continue;
++        }
+         ret = perp_virgl_read_context(f, g, context, &total, &graph_total);
+         if (ret) {
+@@ -851,4 +941,7 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+     for (unsigned i = 0; i < nr_ctx; i++) {
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++        if (!context->neptune) {
++            continue;
++        }
+         ret = perp_virgl_finish_context(g, context);
+         if (ret) {
+diff --git a/hw/display/virtio-gpu-gl.c b/hw/display/virtio-gpu-gl.c
+index ea8e602..a250131 100644
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -172,6 +172,6 @@ void perp_virgl_clear_contexts(void);
+ static const VMStateDescription vmstate_perp_neptune = {
+     .name = "virtio-gpu/neptune",
+-    .version_id = 4,
+-    .minimum_version_id = 4,
++    .version_id = 5,
++    .minimum_version_id = 5,
+     .fields = (const VMStateField[]) {
+         VMSTATE_VIRTIO_DEVICE,
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index 3bde7b0..479ddae 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -33,4 +33,5 @@
+ #define VIRGL_RENDERER_UNSTABLE_APIS
+ #include <virglrenderer.h>
++#include <virgl_protocol.h>
+ 
+ #define NATIVE_HANDLE_SUPPORT_VERSION (1)
+@@ -53,4 +54,6 @@
+ #endif
+ 
++static void perp_virgl_forget_resource_attachment(uint32_t id);
++
+ struct virtio_gpu_virgl_resource {
+     struct virtio_gpu_simple_resource base;
+@@ -185,4 +188,5 @@ virtio_gpu_virgl_finish_unmap(VirtIOGPU *g,
+     }
+     virgl_renderer_resource_unref(res->base.resource_id);
++    perp_virgl_forget_resource_attachment(res->base.resource_id);
+     QTAILQ_REMOVE(&g->reslist, &res->base, next);
+     g_free(res);
+@@ -420,4 +424,5 @@ void virtio_gpu_virgl_resource_destroy(VirtIOGPU *g,
+ 
+     virgl_renderer_resource_unref(res->resource_id);
++    perp_virgl_forget_resource_attachment(res->resource_id);
+ 
+     virtio_gpu_resource_destroy(g, res, errp);
+@@ -575,4 +580,5 @@ static void virgl_cmd_resource_unref(VirtIOGPU *g,
+     }
+     virgl_renderer_resource_unref(unref.resource_id);
++    perp_virgl_forget_resource_attachment(unref.resource_id);
+ 
+     QTAILQ_REMOVE(&g->reslist, &res->base, next);
+@@ -812,5 +818,6 @@ static void virgl_cmd_submit_3d(VirtIOGPU *g,
+     }
+ 
+-    virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4);
++    int ret = virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4);
++    perp_virgl_track_copy_work(cs.hdr.ctx_id, buf, cs.size, ret);
+ 
+ out:
+@@ -851,11 +858,12 @@ static void virgl_cmd_transfer_to_host_3d(VirtIOGPU *g,
+     trace_virtio_gpu_cmd_res_xfer_toh_3d(t3d.resource_id);
+ 
+-    virgl_renderer_transfer_write_iov(t3d.resource_id,
+-                                      t3d.hdr.ctx_id,
+-                                      t3d.level,
+-                                      t3d.stride,
+-                                      t3d.layer_stride,
+-                                      (struct virgl_box *)&t3d.box,
+-                                      t3d.offset, NULL, 0);
++    int ret = virgl_renderer_transfer_write_iov(t3d.resource_id,
++                                                t3d.hdr.ctx_id,
++                                                t3d.level,
++                                                t3d.stride,
++                                                t3d.layer_stride,
++                                                (struct virgl_box *)&t3d.box,
++                                                t3d.offset, NULL, 0);
++    perp_virgl_track_copy_work(t3d.hdr.ctx_id, NULL, 0, ret);
+ }
+ 
+@@ -869,11 +877,12 @@ virgl_cmd_transfer_from_host_3d(VirtIOGPU *g,
+     trace_virtio_gpu_cmd_res_xfer_fromh_3d(tf3d.resource_id);
+ 
+-    virgl_renderer_transfer_read_iov(tf3d.resource_id,
+-                                     tf3d.hdr.ctx_id,
+-                                     tf3d.level,
+-                                     tf3d.stride,
+-                                     tf3d.layer_stride,
+-                                     (struct virgl_box *)&tf3d.box,
+-                                     tf3d.offset, NULL, 0);
++    int ret = virgl_renderer_transfer_read_iov(tf3d.resource_id,
++                                               tf3d.hdr.ctx_id,
++                                               tf3d.level,
++                                               tf3d.stride,
++                                               tf3d.layer_stride,
++                                               (struct virgl_box *)&tf3d.box,
++                                               tf3d.offset, NULL, 0);
++    perp_virgl_track_copy_work(tf3d.hdr.ctx_id, NULL, 0, ret);
+ }
+ 
+@@ -941,4 +950,7 @@ static void virgl_cmd_ctx_attach_resource(VirtIOGPU *g,
+ 
+     virgl_renderer_ctx_attach_resource(att_res.hdr.ctx_id, att_res.resource_id);
++    if (virtio_gpu_find_resource(g, att_res.resource_id)) {
++        perp_virgl_track_copy_attachment(att_res.hdr.ctx_id, att_res.resource_id, true);
++    }
+ 
+ }
+@@ -954,4 +966,5 @@ static void virgl_cmd_ctx_detach_resource(VirtIOGPU *g,
+ 
+     virgl_renderer_ctx_detach_resource(det_res.hdr.ctx_id, det_res.resource_id);
++    perp_virgl_track_copy_attachment(det_res.hdr.ctx_id, det_res.resource_id, false);
+     struct virtio_gpu_virgl_resource *r = virtio_gpu_virgl_find_resource(g, det_res.resource_id);
+     if (r && r->perp_shm_context == det_res.hdr.ctx_id) {

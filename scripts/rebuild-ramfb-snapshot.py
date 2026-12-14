@@ -125,6 +125,7 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
     header_dir = renderer / 'source/src'
     generated = args.virgl_generated_include.resolve(strict=True)
     if (digest(header_dir / 'virglrenderer.h') != pins['rendererHeader'] or
+            digest(header_dir / 'virgl_protocol.h') != pins['virglProtocolHeader'] or
             digest(generated / 'virgl-version.h') != pins['rendererVersionHeader']):
         raise ValueError('Neptune renderer headers differ from the qualified ABI')
     for member, key in [('lib/libvirglrenderer.1.dylib', 'library'),
@@ -155,7 +156,8 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
     aliases_patch = REPO / 'memory/qemu/neptune-shared-aliases.patch'
     granule_patch = REPO / 'memory/qemu/neptune-hvf-ipa-granule.patch'
     detached_patch = REPO / 'memory/qemu/neptune-detached-exports.patch'
-    for delta in (patch, scanout_patch, aliases_patch, granule_patch, detached_patch):
+    copy_patch = REPO / 'memory/qemu/neptune-virgl-copy-context.patch'
+    for delta in (patch, scanout_patch, aliases_patch, granule_patch, detached_patch, copy_patch):
         run(['patch', '--batch', '--forward', '-p1', '-i', delta], cwd=staged)
     options = ['-I' + str(d) for d in (header_dir, generated, args.epoxy_include.resolve(strict=True),
                                        args.egl_include.resolve(strict=True))]
@@ -165,6 +167,7 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
     return {**pins, 'patchSHA': digest(patch), 'scanoutPatchSHA': digest(scanout_patch),
             'aliasesPatchSHA': digest(aliases_patch), 'granulePatchSHA': digest(granule_patch),
             'detachedExportsPatchSHA': digest(detached_patch),
+            'virglCopyContextPatchSHA': digest(copy_patch),
             'rendererLibrary': receipt['library'],
             'rendererServer': receipt['server']}
 

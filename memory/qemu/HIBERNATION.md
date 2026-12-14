@@ -135,6 +135,14 @@ scanout nativo. Il grafo D3D11 conserva gli alias per cui il worker ha
 ancora un attachment valido.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--checkpoint-degli-export-staccati-dal-creatore)
 
+La [patch del contesto GDI](neptune-virgl-copy-context.patch) porta
+VMState alla versione 5. Windows usa un contesto VirGL2 per copiare
+superfici durante l'avvio e poi le scollega. QEMU può ricreare l'identità
+del contesto quando ha eseguito solo copie e tutte le risorse sono state
+rilasciate. Gli altri comandi, gli errori del renderer e gli attachment
+ancora vivi impediscono la cattura di quel contesto.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-del-contesto-di-copia-gdi)
+
 Al comando di build aggiungi `--neptune-renderer` con l'output della
 [ricetta del renderer](../../graphics/renderer/README.md#ricostruzione-e-verifica)
 qualificata con la prova draw, `--virgl-generated-include` con la directory
