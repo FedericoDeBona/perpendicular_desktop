@@ -1,0 +1,57 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 87c7b69..2d3569c 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -614,7 +614,7 @@ npt_d3d11_capture_import(struct npt_context *ctx, void *texture, const struct np
+    if (!desc.Width || !desc.Height || desc.MipLevels != 1 || desc.ArraySize != 1 ||
+        desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality || desc.CPUAccessFlags ||
+        desc.Usage != D3D11_USAGE_DEFAULT || !npt_shared_checkpoint_misc_valid(desc.MiscFlags) ||
+-       !npt_texture_checkpoint_pixel_size(desc.Format) ||
++       !npt_texture_checkpoint_pixel_size(desc.Format) || desc.Format == DXGI_FORMAT_R16_UINT ||
+        (desc.BindFlags & ~(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)) ||
+        !npt_shared_checkpoint_describe(texture, &record->data.texture.share))
+       return false;
+@@ -1522,7 +1522,8 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+          if (!pixel_bytes)
+             goto done;
+          if (npt_shared_checkpoint_misc_valid(r->data.texture.misc)) {
+-            if (r->data.texture.mip_levels != 1 || (!!share->blob_id == !!r->data.texture.imported) ||
++            if (r->data.texture.mip_levels != 1 || r->data.texture.format == DXGI_FORMAT_R16_UINT ||
++                (!!share->blob_id == !!r->data.texture.imported) ||
+                 r->data.texture.usage != D3D11_USAGE_DEFAULT || r->data.texture.cpu_access ||
+                 !r->data.texture.width || !r->data.texture.height ||
+                 r->data.texture.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+diff --git a/src/neptune/npt_resource.c b/src/neptune/npt_resource.c
+index a1a3d83..a8d3290 100644
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -661,6 +661,8 @@ npt_texture_checkpoint_pixel_size(DXGI_FORMAT format)
+    switch (format) {
+    case DXGI_FORMAT_A8_UNORM:
+       return 1;
++   case DXGI_FORMAT_R16_UINT:
++      return 2;
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+       return 4;
+@@ -696,6 +698,7 @@ npt_texture_checkpoint_bytes(const D3D11_TEXTURE2D_DESC *desc, bool allow_shared
+        !desc->Height || desc->Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        !desc->MipLevels || desc->MipLevels > D3D11_REQ_MIP_LEVELS || desc->ArraySize != 1 ||
+        ((desc->MiscFlags || !allow_shared) && desc->MipLevels != 1) ||
++       (desc->MiscFlags && desc->Format == DXGI_FORMAT_R16_UINT) ||
+        (MAX2(desc->Width, desc->Height) >> (desc->MipLevels - 1)) == 0 ||
+        desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality ||
+        !npt_texture_checkpoint_usage(desc, allow_shared))
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 9157a3c..cf47680 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -368,7 +368,7 @@ VIRGL_EXPORT int
+ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 18u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 19u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob
+  * and stops guest submissions. Capture accepts a parked context; restore

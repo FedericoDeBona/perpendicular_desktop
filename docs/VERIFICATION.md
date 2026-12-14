@@ -1,5 +1,10 @@
 # Diario delle verifiche
 
+## 14 dicembre — Texture intere R16 del compositore
+
+- **Main, v18.** Il secondo salvataggio dal menu acquisisce 20 contesti e rifiuta il contesto 7 con una texture 512×512, formato DXGI 57 (`R16_UINT`), utilizzo default e binding shader/render target. QEMU e il frontend restano attivi. Blocco note conserva il testo non salvato e accetta altro input. Lo stesso processo del test Direct3D passa da blu a verde.
+- **Prova mirata, PASS circoscritto.** Il [grafo v19](../graphics/renderer/checkpoint-d3d11-r16-uint.patch) salva i due byte di ciascun texel R16_UINT senza convertirli e ricrea il descrittore originale. In un worker nuovo la fixture verifica il formato e tutti i valori di prova, con un nuovo draw. Anche il ciclo ARM con i processi sorgente terminati, le copie condivise e il nuovo frame nativo supera la verifica. Bundle di build firmato e controlli dei componenti superati, distribuzione e verifica main v19 in corso.
+
 ## 14 dicembre — Texture con più livelli di dettaglio
 
 - **Implementazione.** Il [grafo v18](../graphics/renderer/checkpoint-d3d11-mipmaps.patch) copia ciascun livello di una texture 2D a strato singolo con il suo pitch, salva il conteggio e ricrea l’intervallo della vista shader o il mip del render target. Le superfici condivise restano vincolate al layout a un livello.
