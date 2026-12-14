@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — ripresa della memoria dinamica verificata nella candidata.** Con QEMU HVF, Windows PE ha ripreso documento, 256 MiB aggiunti e 256 MiB di pagine balloon dopo l’uscita di QEMU e swtpm. I driver hanno poi restituito le pagine e aggiunto altri 128 MiB. La scheda isolata con i dispositivi della main segnala soltanto il blocco `virgl`. Il renderer con accelerazione e il ciclo nella VM principale restano aperti. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-della-memoria-dinamica-hvf)
+
 **14 dicembre — ripresa NVMe verificata in WinPE.** Il backport con attivazione esplicita riapre il controller e le code originali dopo l’uscita di QEMU e swtpm. Windows esegue letture e scritture sulle code riprese. Sulla scheda di prova con i dispositivi della main rimangono i blocchi di virgl, del balloon HVF e del backing virtio-mem HVF. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-code-nvme-in-windows-pe)
 
 **14 dicembre — ripresa con EFI raw verificata in WinPE.** Il salvataggio QEMU su file in modalità `cpr-reboot` ha ripreso documento e framebuffer con la candidata software e un nuovo processo QEMU e swtpm. Le variabili EFI raw di prova hanno mantenuto lo stesso digest. Il test hardware minimo ha confermato il percorso anche con la .114 canonica. NVMe, memoria HVF dinamica e virgl restano bloccanti nella main. Il supporto NVMe upstream richiede un porting delle primitive VMState assenti in QEMU 10.0. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-qemu-su-file-con-efi-raw)

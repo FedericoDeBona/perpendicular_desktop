@@ -70,8 +70,26 @@ build riportato sopra e `x-perp-checkpoint=on` sul controller con `drive=`
 in entrambe le istanze QEMU. La ricetta verifica i digest dei [sorgenti fissati](nvme-checkpoint.json),
 la presenza dello stato versione 1 e la proprietà di attivazione. I controlli
 upstream continuano a rifiutare configurazioni come CMB, PMR, SPDM e SR-IOV.
-Il profilo accelerato richiede ancora la gestione dello stato 3D e della
-memoria dinamica HVF.
+La sospensione del profilo accelerato richiede anche lo stato del renderer
+e la memoria dinamica HVF.
+
+## Checkpoint della memoria dinamica HVF
+
+Per aggiungere la [patch memoria](hvf-memory-checkpoint.patch) alla candidata,
+passare `--memory-quiesce-build` con la directory della build quiesce locale
+usata dal runtime di riferimento. La ricetta controlla il link reale e i
+[digest dei sorgenti](hvf-memory-checkpoint.json). In entrambe le istanze
+impostare `PERP_HVF_MEMORY_CHECKPOINT=1` insieme alle opzioni HVF del profilo
+dinamico e usare `mode=cpr-reboot` su file. Negli altri modi QMP conserva i
+blocchi dei due dispositivi.
+
+Il balloon salva indirizzi fisici guest e maschere di proprietà, ricostruisce
+i puntatori e riapplica la marcatura di riuso soltanto alle pagine interamente
+consegnate dal guest. Virtio-mem verifica la bitmap esistente e ricrea il
+backing delle regioni scollegate prima di riprendere le CPU. Le richieste
+ancora nelle code sono eseguite quando la VM torna in esecuzione. La prova
+copre la memoria dinamica con QEMU HVF. La verifica 3D resta aperta.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--ripresa-della-memoria-dinamica-hvf)
 
 ## Esperimenti storici con Windows S4
 

@@ -1,0 +1,437 @@
+Checkpoint opted-in native HVF balloon ownership and virtio-mem backing.
+
+Apply to the already qualified memory-quiesce sources for QEMU 10.0.12.
+The host quiesce overlay remains a prerequisite. Normal migration and
+CPR transfer stay blocked. Foreign hosts must qualify their own base.
+
+diff --git a/hw/virtio/perp-balloon-reclaim.h b/hw/virtio/perp-balloon-reclaim.h
+index bedd5c0..b1ffbb2 100644
+--- a/hw/virtio/perp-balloon-reclaim.h
++++ b/hw/virtio/perp-balloon-reclaim.h
+@@ -7,6 +7,8 @@
+ #include "system/cpus.h"
+ #include "system/runstate.h"
+ #include "migration/blocker.h"
++#include "perp-memory-checkpoint.h"
++#include "migration/qemu-file-types.h"
+ 
+ #if defined(__APPLE__) && defined(__aarch64__)
+ #include <Hypervisor/Hypervisor.h>
+@@ -58,10 +60,34 @@ static void perp_balloon_forget(void)
+ static void perp_balloon_region_del(MemoryListener *listener,
+                                     MemoryRegionSection *section)
+ {
+-    /* Conservatively forget tracking on a topology change. Missing a reclaim
+-     * is safe; retaining ownership bits for a different mapping is not.
+-     */
+-    perp_balloon_forget();
++    GHashTableIter iter;
++    gpointer value;
++    uint64_t start = section->offset_within_address_space;
++    Int128 end = int128_add(int128_make64(start), section->size);
++
++    if (!perp_memory_checkpoint_enabled()) {
++        perp_balloon_forget();
++        return;
++    }
++
++    /* PCI BAR restore can remove or split an unrelated address-space range
++     * after the ownership VMState has loaded. Only discard affected hints. */
++    g_hash_table_iter_init(&iter, perp_balloon_pages);
++    while (g_hash_table_iter_next(&iter, NULL, &value)) {
++        PerpBalloonHostPage *page = value;
++
++        if (page->gpa + page->size <= start ||
++            !int128_lt(int128_make64(page->gpa), end)) {
++            continue;
++        }
++        if (page->reusable) {
++            if (madvise(page->host, page->size, MADV_FREE_REUSE)) {
++                perp_balloon_failures++;
++            }
++            perp_balloon_reusable -= page->size;
++        }
++        g_hash_table_iter_remove(&iter);
++    }
+ }
+ 
+ static MemoryListener perp_balloon_listener = {
+@@ -72,13 +98,15 @@ static MemoryListener perp_balloon_listener = {
+ static bool perp_balloon_reclaim_init(Error **errp)
+ {
+     if (perp_balloon_reclaim_enabled()) {
+-        if (runstate_check(RUN_STATE_INMIGRATE)) {
++        if (runstate_check(RUN_STATE_INMIGRATE) &&
++            !perp_memory_checkpoint_enabled()) {
+             error_setg(errp, "HVF balloon reclaim cannot restore migrated state");
+             return false;
+         }
+         error_setg(&perp_balloon_migration_blocker,
+                    "HVF balloon page ownership is not migratable");
+-        if (migrate_add_blocker(&perp_balloon_migration_blocker, errp)) {
++        if (perp_memory_checkpoint_block_modes(&perp_balloon_migration_blocker,
++                                               errp)) {
+             return false;
+         }
+         perp_balloon_pages = g_hash_table_new_full(g_int64_hash, g_int64_equal,
+@@ -191,6 +219,136 @@ static bool perp_balloon_page(MemoryRegion *mr, hwaddr mr_offset,
+     return true;
+ }
+ 
++/* The checkpoint contains guest physical page addresses and ownership bits.
++ * Host pointers and reusable hints belong to the receiving process. */
++static int perp_balloon_save_pages(QEMUFile *f, void *pv, size_t size,
++                                   const VMStateField *field, JSONWriter *desc)
++{
++    GHashTableIter iter;
++    gpointer value;
++    size_t host_page_size = qemu_real_host_page_size();
++
++    if (!perp_balloon_pages || migrate_mode() != MIG_MODE_CPR_REBOOT ||
++        runstate_is_running()) {
++        return -EINVAL;
++    }
++    qemu_put_be32(f, host_page_size);
++    qemu_put_be32(f, g_hash_table_size(perp_balloon_pages));
++    g_hash_table_iter_init(&iter, perp_balloon_pages);
++    while (g_hash_table_iter_next(&iter, NULL, &value)) {
++        const PerpBalloonHostPage *page = value;
++
++        if (page->size != host_page_size) {
++            return -EINVAL;
++        }
++        qemu_put_be64(f, page->gpa);
++        qemu_put_be64(f, page->mask);
++    }
++    return qemu_file_get_error(f);
++}
++
++static int perp_balloon_load_pages(QEMUFile *f, void *pv, size_t size,
++                                   const VMStateField *field)
++{
++    MachineState *machine = MACHINE(qdev_get_machine());
++    uint32_t page_size = qemu_get_be32(f);
++    uint32_t count = qemu_get_be32(f);
++    unsigned subpages = page_size / BALLOON_PAGE_SIZE;
++    g_autoptr(GHashTable) incoming = g_hash_table_new_full(
++        g_int64_hash, g_int64_equal, NULL, g_free);
++    GHashTableIter iter;
++    gpointer value;
++
++    if (qemu_file_get_error(f) || !perp_balloon_pages ||
++        !perp_memory_checkpoint_enabled() || migrate_mode() != MIG_MODE_CPR_REBOOT ||
++        g_hash_table_size(perp_balloon_pages) || runstate_is_running() ||
++        !subpages || subpages > 64 || page_size != qemu_real_host_page_size() ||
++        count > machine->maxram_size / page_size) {
++        return -EINVAL;
++    }
++    uint64_t full = UINT64_MAX >> (64 - subpages);
++
++    for (uint32_t i = 0; i < count; i++) {
++        uint64_t gpa = qemu_get_be64(f);
++        uint64_t mask = qemu_get_be64(f);
++        void *host = NULL;
++
++        if (qemu_file_get_error(f) || !QEMU_IS_ALIGNED(gpa, page_size) ||
++            gpa > ((uint64_t)UINT32_MAX << VIRTIO_BALLOON_PFN_SHIFT) ||
++            !mask || (mask & ~full) || g_hash_table_contains(incoming, &gpa)) {
++            return -EINVAL;
++        }
++        MemoryRegionSection section = memory_region_find(get_system_memory(),
++                                                         gpa, page_size);
++        if (section.mr && memory_region_is_ram(section.mr) &&
++            !memory_region_is_rom(section.mr) && !memory_region_is_romd(section.mr) &&
++            section.offset_within_address_space == gpa &&
++            int128_ge(section.size, int128_make64(page_size))) {
++            void *ptr = memory_region_get_ram_ptr(section.mr) +
++                        section.offset_within_region;
++            ram_addr_t offset;
++            RAMBlock *rb = qemu_ram_block_from_host(ptr, false, &offset);
++
++            if (rb && qemu_ram_pagesize(rb) == page_size &&
++                QEMU_PTR_IS_ALIGNED(ptr, page_size) &&
++                QEMU_IS_ALIGNED(offset, page_size)) {
++                host = ptr;
++            }
++        }
++        memory_region_unref(section.mr);
++        if (!host) {
++            return -EINVAL;
++        }
++
++        PerpBalloonHostPage *page = g_new0(PerpBalloonHostPage, 1);
++        *page = (PerpBalloonHostPage){.gpa = gpa, .mask = mask,
++                                      .host = host, .size = page_size};
++        g_hash_table_insert(incoming, &page->gpa, page);
++    }
++
++    /* Validate every entry before applying the first hint. */
++    g_hash_table_destroy(perp_balloon_pages);
++    perp_balloon_pages = g_steal_pointer(&incoming);
++    g_hash_table_iter_init(&iter, perp_balloon_pages);
++    while (g_hash_table_iter_next(&iter, NULL, &value)) {
++        PerpBalloonHostPage *page = value;
++
++        if (page->mask == full && perp_balloon_advise(page, MADV_FREE_REUSABLE)) {
++            page->reusable = true;
++            perp_balloon_reclaimed += page_size;
++            perp_balloon_reusable += page_size;
++        }
++    }
++    return 0;
++}
++
++static const VMStateInfo perp_balloon_page_state = {
++    .name = "perp-balloon-pages",
++    .get = perp_balloon_load_pages,
++    .put = perp_balloon_save_pages,
++};
++
++static bool perp_balloon_checkpoint_needed(void *opaque)
++{
++    return perp_balloon_pages && perp_memory_checkpoint_enabled();
++}
++
++static const VMStateDescription vmstate_perp_balloon_pages = {
++    .name = "virtio-balloon-device/perp-pages",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = perp_balloon_checkpoint_needed,
++    .fields = (const VMStateField[]) {
++        {
++            .name = "ownership",
++            .size = sizeof(VirtIOBalloon),
++            .info = &perp_balloon_page_state,
++            .flags = VMS_SINGLE,
++        },
++        VMSTATE_END_OF_LIST()
++    },
++};
++
+ static char *perp_balloon_stats(Object *obj, Error **errp)
+ {
+     VirtIOBalloon *balloon = VIRTIO_BALLOON(obj);
+diff --git a/hw/virtio/perp-memory-checkpoint.h b/hw/virtio/perp-memory-checkpoint.h
+new file mode 100644
+index 0000000..d8fb73e
+--- /dev/null
++++ b/hw/virtio/perp-memory-checkpoint.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef PERP_MEMORY_CHECKPOINT_H
++#define PERP_MEMORY_CHECKPOINT_H
++
++#include "migration/blocker.h"
++#include "migration/client-options.h"
++#include "system/hvf.h"
++
++static inline bool perp_memory_checkpoint_enabled(void)
++{
++#if defined(__APPLE__) && defined(__aarch64__)
++    const char *enabled = getenv("PERP_HVF_MEMORY_CHECKPOINT");
++
++    return hvf_enabled() && enabled && !strcmp(enabled, "1");
++#else
++    return false;
++#endif
++}
++
++static inline int perp_memory_checkpoint_block_modes(Error **blocker, Error **errp)
++{
++    if (!perp_memory_checkpoint_enabled()) {
++        return migrate_add_blocker(blocker, errp);
++    }
++    return migrate_add_blocker_modes(blocker, errp, MIG_MODE_NORMAL,
++                                     MIG_MODE_CPR_TRANSFER, -1);
++}
++
++#endif
+diff --git a/hw/virtio/virtio-balloon.c b/hw/virtio/virtio-balloon.c
+index 6e41d1a..f5bfdaf 100644
+--- a/hw/virtio/virtio-balloon.c
++++ b/hw/virtio/virtio-balloon.c
+@@ -728,6 +728,11 @@ static size_t virtio_balloon_config_size(VirtIOBalloon *s)
+ static void perp_balloon_output_bh(void *opaque)
+ {
+     VirtIOBalloon *s = opaque;
++
++    if (perp_memory_checkpoint_enabled() && !runstate_is_running()) {
++        perp_hvf_quiesce_cancel(s->perp_reclaim_retry, &s->perp_reclaim_pause);
++        return;
++    }
+     if (!perp_hvf_quiesce(s->perp_reclaim_retry,
+                           &s->perp_reclaim_pause,
+                           &s->perp_reclaim_waits)) {
+@@ -894,6 +899,9 @@ static const VMStateDescription vmstate_virtio_balloon_device = {
+     .subsections = (const VMStateDescription * const []) {
+         &vmstate_virtio_balloon_free_page_hint,
+         &vmstate_virtio_balloon_page_poison,
++#if defined(__APPLE__) && defined(__aarch64__)
++        &vmstate_perp_balloon_pages,
++#endif
+         NULL
+     }
+ };
+@@ -1021,6 +1029,12 @@ static void virtio_balloon_set_status(VirtIODevice *vdev, uint8_t status)
+ {
+     VirtIOBalloon *s = VIRTIO_BALLOON(vdev);
+ 
++    if (perp_memory_checkpoint_enabled() && s->perp_reclaim_bh &&
++        vdev->vm_running && (status & VIRTIO_CONFIG_S_DRIVER_OK) &&
++        (!virtio_queue_empty(s->ivq) || !virtio_queue_empty(s->dvq))) {
++        qemu_bh_schedule(s->perp_reclaim_bh);
++    }
++
+     if (!s->stats_vq_elem && vdev->vm_running &&
+         (status & VIRTIO_CONFIG_S_DRIVER_OK) && virtqueue_rewind(s->svq, 1)) {
+         /* poll stats queue for the element we have discarded when the VM
+diff --git a/hw/virtio/virtio-mem.c b/hw/virtio/virtio-mem.c
+index 226d615..51ec77f 100644
+--- a/hw/virtio/virtio-mem.c
++++ b/hw/virtio/virtio-mem.c
+@@ -12,6 +12,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "perp-hvf-quiesce.h"
++#include "perp-memory-checkpoint.h"
+ #include "qemu/iov.h"
+ #include "qemu/cutils.h"
+ #include "qemu/error-report.h"
+@@ -591,7 +592,6 @@ static int virtio_mem_set_block_state(VirtIOMEM *vmem, uint64_t start_gpa,
+                                       uint64_t size, bool plug)
+ {
+     const uint64_t offset = start_gpa - vmem->addr;
+-    RAMBlock *rb = vmem->memdev->mr.ram_block;
+     int ret = 0;
+ 
+     if (virtio_mem_is_busy()) {
+@@ -868,6 +868,11 @@ static void virtio_mem_drain_request(VirtIODevice *vdev, VirtQueue *vq)
+ static void perp_virtio_mem_bh(void *opaque)
+ {
+     VirtIOMEM *vmem = opaque;
++
++    if (perp_memory_checkpoint_enabled() && !runstate_is_running()) {
++        perp_hvf_quiesce_cancel(vmem->perp_hvf_retry, &vmem->perp_hvf_pause);
++        return;
++    }
+     if (!perp_hvf_quiesce(vmem->perp_hvf_retry,
+                           &vmem->perp_hvf_pause,
+                           &vmem->perp_hvf_waits)) {
+@@ -988,9 +993,10 @@ static void virtio_mem_device_realize(DeviceState *dev, Error **errp)
+ 
+ #if defined(__APPLE__)
+     if (!perp_virtio_mem_enabled() || vmem->dynamic_memslots ||
+-        runstate_check(RUN_STATE_INMIGRATE)) {
++        (runstate_check(RUN_STATE_INMIGRATE) &&
++         !perp_memory_checkpoint_enabled())) {
+         error_setg(errp, "macOS virtio-mem requires ARM64 HVF, explicit opt-in, "
+-                   "dynamic-memslots=off and no incoming migration");
++                   "dynamic-memslots=off and opt-in for incoming checkpoints");
+         return;
+     }
+ #endif
+@@ -1126,7 +1132,8 @@ static void virtio_mem_device_realize(DeviceState *dev, Error **errp)
+     if (perp_virtio_mem_enabled()) {
+         error_setg(&vmem->perp_hvf_migration_blocker,
+                    "HVF virtio-mem backing replacement is not migratable");
+-        if (migrate_add_blocker(&vmem->perp_hvf_migration_blocker, errp)) {
++        if (perp_memory_checkpoint_block_modes(&vmem->perp_hvf_migration_blocker,
++                                               errp)) {
+             ram_block_coordinated_discard_require(false);
+             return;
+         }
+@@ -1240,8 +1247,6 @@ static void virtio_mem_device_unrealize(DeviceState *dev)
+ static int virtio_mem_discard_range_cb(VirtIOMEM *vmem, void *arg,
+                                        uint64_t offset, uint64_t size)
+ {
+-    RAMBlock *rb = vmem->memdev->mr.ram_block;
+-
+     return perp_virtio_mem_discard(vmem, offset, size) ? -EINVAL : 0;
+ }
+ 
+@@ -1259,6 +1264,35 @@ static int virtio_mem_activate_memslot_range_cb(VirtIOMEM *vmem, void *arg,
+     return 0;
+ }
+ 
++static int perp_virtio_mem_validate_checkpoint(VirtIOMEM *vmem, bool early)
++{
++    if (!perp_virtio_mem_enabled()) {
++        return 0;
++    }
++    if (!perp_memory_checkpoint_enabled() || migrate_mode() != MIG_MODE_CPR_REBOOT ||
++        runstate_is_running()) {
++        return -EINVAL;
++    }
++
++    uint64_t region_size = memory_region_size(&vmem->memdev->mr);
++    uint64_t plugged = bitmap_count_one(vmem->bitmap, vmem->bitmap_size) *
++                       vmem->block_size;
++
++    if (vmem->size != plugged) {
++        return -EINVAL;
++    }
++    if (!early && (vmem->usable_region_size > region_size ||
++                   vmem->requested_size > region_size ||
++                   !QEMU_IS_ALIGNED(vmem->requested_size, vmem->block_size) ||
++                   !QEMU_IS_ALIGNED(vmem->usable_region_size, vmem->block_size) ||
++                   find_next_bit(vmem->bitmap, vmem->bitmap_size,
++                                 vmem->usable_region_size / vmem->block_size) <
++                       vmem->bitmap_size)) {
++        return -EINVAL;
++    }
++    return 0;
++}
++
+ static int virtio_mem_post_load_bitmap(VirtIOMEM *vmem)
+ {
+     RamDiscardListener *rdl;
+@@ -1296,6 +1330,11 @@ static int virtio_mem_post_load(void *opaque, int version_id)
+     VirtIOMEM *vmem = VIRTIO_MEM(opaque);
+     int ret;
+ 
++    ret = perp_virtio_mem_validate_checkpoint(vmem, false);
++    if (ret) {
++        return ret;
++    }
++
+     if (!vmem->early_migration) {
+         ret = virtio_mem_post_load_bitmap(vmem);
+         if (ret) {
+@@ -1342,6 +1381,11 @@ static int virtio_mem_post_load_early(void *opaque, int version_id)
+     RAMBlock *rb = vmem->memdev->mr.ram_block;
+     int ret;
+ 
++    ret = perp_virtio_mem_validate_checkpoint(vmem, true);
++    if (ret) {
++        return ret;
++    }
++
+     if (!vmem->prealloc) {
+         goto post_load_bitmap;
+     }
+@@ -1923,6 +1967,17 @@ static void virtio_mem_unplug_request_check(VirtIOMEM *vmem, Error **errp)
+     }
+ }
+ 
++static void virtio_mem_set_status(VirtIODevice *vdev, uint8_t status)
++{
++    VirtIOMEM *vmem = VIRTIO_MEM(vdev);
++
++    if (perp_memory_checkpoint_enabled() && vmem->perp_hvf_bh &&
++        vdev->vm_running && (status & VIRTIO_CONFIG_S_DRIVER_OK) &&
++        !virtio_queue_empty(vmem->vq)) {
++        qemu_bh_schedule(vmem->perp_hvf_bh);
++    }
++}
++
+ static char *perp_mem_quiesce_stats(Object *obj, Error **errp)
+ {
+     VirtIOMEM *dev = VIRTIO_MEM(obj);
+@@ -1950,6 +2005,7 @@ static void virtio_mem_class_init(ObjectClass *klass, void *data)
+     vdc->get_config = virtio_mem_get_config;
+     vdc->get_features = virtio_mem_get_features;
+     vdc->validate_features = virtio_mem_validate_features;
++    vdc->set_status = virtio_mem_set_status;
+     vdc->vmsd = &vmstate_virtio_mem_device;
+ 
+     vmc->fill_device_info = virtio_mem_fill_device_info;

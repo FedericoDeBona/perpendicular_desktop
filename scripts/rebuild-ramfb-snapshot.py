@@ -76,6 +76,37 @@ def build_nvme(run, commands, link, source, build, out):
     return {**pins, 'patchSHA': digest(patch)}
 
 
+def build_hvf_memory(run, link, source, quiesce, out):
+    pins = json.loads((REPO / 'memory/qemu/hvf-memory-checkpoint.json').read_text())
+    patch = REPO / 'memory/qemu/hvf-memory-checkpoint.patch'
+    staged = out / 'hvf-memory'
+    originals = {}
+    for path, expected in pins['sources'].items():
+        original = quiesce / 'source' / path
+        if not original.is_file():
+            original = source / path
+        if digest(original) != expected:
+            raise ValueError(f'Different memory quiesce source: {original}')
+        target = staged / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original, target)
+        originals[path] = original
+    run(['patch', '--batch', '--forward', '-p1', '-i', patch], cwd=staged)
+
+    commands = {}
+    for path in quiesce.glob('compile-*.command.json'):
+        args = json.loads(path.read_text())
+        original = Path(args[args.index('-c') + 1])
+        commands[original] = {
+            'command': shlex.join(args), 'file': str(original),
+            'output': args[args.index('-o') + 1],
+        }
+    options = ['-iquote', str(staged / 'include'), '-iquote', str(staged / 'hw/virtio')]
+    for name in ('hw/virtio/virtio-balloon.c', 'hw/virtio/virtio-mem.c'):
+        compile_object(run, commands, link, originals[name], staged / name, options)
+    return {**pins, 'patchSHA': digest(patch)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ('source', 'build', 'link-receipt', 'reference-app', 'output'):
@@ -83,6 +114,8 @@ def main():
     parser.add_argument('--epoxy-include', type=Path)
     parser.add_argument('--with-nvme', action='store_true',
                         help='Include the opt-in Perpendicular NVMe checkpoint backport')
+    parser.add_argument('--memory-quiesce-build', type=Path,
+                        help='Include HVF checkpoints using the retained memory quiesce build')
     args = parser.parse_args()
     build = args.build.resolve(strict=True)
     source = args.source.resolve(strict=True)
@@ -154,6 +187,10 @@ def main():
         options.insert(0, '-I' + str(args.epoxy_include.resolve(strict=True)))
     compile_object(run, commands, link, framebuffer, patched, options)
     nvme = build_nvme(run, commands, link, source, build, out) if args.with_nvme else None
+    hvf_memory = None
+    if args.memory_quiesce_build:
+        hvf_memory = build_hvf_memory(
+            run, link, source, args.memory_quiesce_build.resolve(strict=True), out)
     candidate = runtime / 'bin/qemu-system-aarch64'
     relink(link, candidate)
     run(['codesign', '--verify', '--strict', candidate])
@@ -182,6 +219,12 @@ def main():
         if nvme['property'] + '=<bool>' not in properties:
             raise ValueError('Candidate does not expose opt-in NVMe checkpoint support')
         result['nvme'] = nvme
+    if hvf_memory:
+        symbols = set(run(['nm', '-j', candidate]).splitlines())
+        required = {'_vmstate_perp_balloon_pages', '_perp_virtio_mem_validate_checkpoint'}
+        if not required <= symbols:
+            raise ValueError('Candidate is missing HVF checkpoint state handlers')
+        result['hvfMemory'] = hvf_memory
     (out / 'receipt.json').write_text(json.dumps(result, indent=2) + '\n')
     print(candidate)
 

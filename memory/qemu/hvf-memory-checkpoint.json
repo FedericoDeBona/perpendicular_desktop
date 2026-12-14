@@ -1,0 +1,14 @@
+{
+  "sources": {
+    "hw/virtio/perp-balloon-reclaim.h": "8bcbeea4d515bf8fe3f9794f27df877c97527fbd5affe14ee76143f2281d7a30",
+    "hw/virtio/perp-hvf-quiesce.h": "5e3c36bbdf2ac87117ebde971251f144c8ff6b886e5c2882156d3e29675af4a8",
+    "hw/virtio/perp-virtio-mem-hvf.h": "5ab289bfcdf5176e695e48bc71523327bb1fcb747117e77c29410cda96e99dd7",
+    "hw/virtio/virtio-balloon.c": "7772a5fa67a5a9b2ad9151b47b4e1c2425c7f0305b3dcc35f3bfae11431dfe73",
+    "hw/virtio/virtio-mem.c": "73f7b1a9f06767514a68b44ac7a60d63f3273c1ec76227a1eb2f99ccd0203608",
+    "include/hw/virtio/virtio-balloon.h": "574c88b1961cab8784705725401b4187c6f6b4c66a15ae61988d2c6ce3b9bc37",
+    "include/hw/virtio/virtio-mem.h": "b666062e8839f4d9db5f589451b4c0f7bb7f4e7cdd40202088bfd8771f250551"
+  },
+  "balloonState": "virtio-balloon-device/perp-pages",
+  "stateVersion": 1,
+  "option": "PERP_HVF_MEMORY_CHECKPOINT"
+}
