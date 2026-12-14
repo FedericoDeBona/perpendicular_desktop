@@ -1,9 +1,10 @@
 # Sospensione persistente della macchina virtuale
 
-Con Esci e ⌘Q, Perpendicular deve salvare su disco lo stato di QEMU, terminare
-la VM e riaprire la stessa sessione. La X chiude solo la finestra. Il menu
-mantiene anche lo spegnimento esplicito di Windows. Le prove correnti e il
-criterio nella main sono in [TODO-025](../../docs/TODO.md#todo-025--ibernazione-e-ripresa-della-vm).
+Il comando «Salva stato e chiudi» nella barra dei menu deve salvare su disco
+lo stato della VM, terminare Perpendicular e i processi QEMU e riprendere la
+stessa sessione con il 3D attivo alla successiva apertura. La X chiude solo la
+finestra. Il menu mantiene anche lo spegnimento esplicito di Windows.
+[TODO-025](../../docs/TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 
 ## Snapshot lato host
 
@@ -52,6 +53,25 @@ qcow2, swtpm e ISO di Windows 11 ARM64 ha ripreso e reso modificabile il testo
 non salvato in Blocco note. Il save va eseguito dopo aver consegnato al guest
 i rilasci dei tasti. La candidata resta fuori dalla build produttiva, che usa
 il profilo accelerato. [Evidenze](../../docs/VERIFICATION.md#14-dicembre--snapshot-qemu-e-ripresa-della-vm)
+
+## Checkpoint su file con NVMe
+
+Per EFI raw, il percorso provato usa `stop`, `mode=cpr-reboot` e `migrate`
+su un URI `file:`. Il processo di destinazione parte con `-S -incoming defer`,
+applica la stessa modalità e carica il file con `migrate-incoming` prima
+di `cont`. Il percorso presuppone che disco e firmware appartengano alla
+stessa istanza del checkpoint. [Riferimento CPR](https://www.qemu.org/docs/master/devel/migration/CPR.html#cpr-reboot)
+
+La [patch NVMe](nvme-checkpoint.patch) adatta la serie QEMU upstream alla base
+10.0.12. Il controller svuota gli I/O e pubblica i completamenti prima che
+QEMU copi la RAM. Lo stato contiene registri, code, cursori, richieste asincrone
+e il namespace implicito. Nella candidata serve `--with-nvme` nel comando di
+build riportato sopra e `x-perp-checkpoint=on` sul controller con `drive=`
+in entrambe le istanze QEMU. La ricetta verifica i digest dei [sorgenti fissati](nvme-checkpoint.json),
+la presenza dello stato versione 1 e la proprietà di attivazione. I controlli
+upstream continuano a rifiutare configurazioni come CMB, PMR, SPDM e SR-IOV.
+Il profilo accelerato richiede ancora la gestione dello stato 3D e della
+memoria dinamica HVF.
 
 ## Esperimenti storici con Windows S4
 

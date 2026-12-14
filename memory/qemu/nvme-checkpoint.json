@@ -1,0 +1,16 @@
+{
+  "sources": {
+    "hw/nvme/ctrl.c": "4c5ff9b07a15ba8bc29d9f00ce2d4ae57fb323fa62355818dd60cb143633b4ee",
+    "hw/nvme/ns.c": "3a17fc1178759efae6778ad98a7418d16d5a77119bccf7c49b1befc5eaba0f02",
+    "hw/nvme/nvme.h": "d67cff60d3ecf357271e99492c55de596b4c8b2ab1cd62d43aeb16f279618da6",
+    "hw/nvme/trace-events": "da3f7862ad3670638fef39efd1781a7df43a426792d1aade4b49574e36850a33",
+    "hw/nvme/subsys.c": "64e48e8d6b1b6715b3600bdcaf99250c26567bac364aebbcda92dccefcc3a604",
+    "hw/nvme/dif.c": "7032dcca6ed43f8ba6a7f5d331b482dde3cd2a3d3c49c248c9723c76540eaf4c",
+    "hw/nvme/nguid.c": "d6f81f2235455c5f4a3d3f57c450823409524cffab4dab61a0b887ff6ee1a290",
+    "hw/nvme/trace.h": "5a4f7f70037653a56baaba85dfeec6ff988f7cafc2a9329a066e408b61f76592",
+    "hw/nvme/dif.h": "575f69de962dcc7a0f2bf720d040753e2d8b1ff5d570fa1b6cda4cb9dd24b31f",
+    "include/block/nvme.h": "0f13a1e4682d6842b0f213046a3630d4eb4395ab494fd3e2143023d27cbbeaa7"
+  },
+  "stateVersion": 1,
+  "property": "x-perp-checkpoint"
+}
