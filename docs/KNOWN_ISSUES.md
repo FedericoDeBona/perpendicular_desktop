@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — verifica del limite a 4 GiB/s nella main.** La scrittura confermata è scesa da 3,95 a 2,36 s sulla stessa sessione. Dopo entrambi i salvataggi Blocco note ha conservato il testo e accettato un’aggiunta, e la stessa app Direct3D ha prodotto un nuovo frame. Rimane da verificare la ripresa dopo spegnimento e riaccensione del Mac. [Evidenze](VERIFICATION.md#14-dicembre--limite-di-banda-e-formati-di-sospensione)
+
 **14 dicembre — flusso verificato nella VM principale.** «Salva stato e chiudi» termina Perpendicular, QEMU, TPM e worker. Riaprendo l’app si ritrovano lo stesso documento non salvato, ancora modificabile, e lo stesso processo Direct3D, che presenta un nuovo frame. Due cicli riusciti nella main con il grafo v20, il secondo con il limite di banda aggiornato. Un precedente rifiuto intermittente nel compositore è conservato nel diario. In quel caso Windows è rimasto operativo nella sessione sorgente. [Evidenze](VERIFICATION.md#14-dicembre--sospensione-e-ripresa-dal-menu-con-direct3d)
 
 **14 dicembre — prima ripresa Direct3D nella main, verifica parziale.** Con v19 il file è stato completato e tutta la VM è terminata. Il frontend è rimasto nel ciclo di terminazione AppKit. Dopo la chiusura del solo frontend e la riapertura, il processo Direct3D originale ha prodotto un nuovo frame. Corretto il percorso di chiusura. Il tentativo con un documento non salvato ha rilevato una texture con flag `GENERATE_MIPS`. La v20 conserva il flag e i pixel nella prova mirata. [Evidenze](VERIFICATION.md#14-dicembre--prima-ripresa-direct3d-nella-vm-principale)
