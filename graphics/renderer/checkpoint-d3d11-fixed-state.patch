@@ -1,0 +1,303 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 4b5636d..adf313e 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -43,4 +43,8 @@ static const npt_object_type npt_d3d11_types[] = {
+    NPT_OBJECT_TYPE_ID3D11VERTEXSHADER, NPT_OBJECT_TYPE_ID3D11PIXELSHADER,
+    NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE,
++   NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE,
++   NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE, NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1,
++   NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2,
++   NPT_OBJECT_TYPE_ID3D11BLENDSTATE, NPT_OBJECT_TYPE_ID3D11BLENDSTATE1,
+ };
+ 
+@@ -172,4 +176,36 @@ npt_d3d11_capture_samplers(struct hash_table *indices, ID3D11DeviceContext *cont
+ }
+ 
++struct npt_d3d11_fixed_bindings {
++   uint32_t blend, depth, raster, sample_mask, stencil_ref;
++   float blend_factor[4];
++};
++
++static bool
++npt_d3d11_capture_fixed_bindings(struct hash_table *indices, ID3D11DeviceContext *context,
++                                 struct npt_d3d11_fixed_bindings *bindings)
++{
++   ID3D11BlendState *blend = NULL;
++   ID3D11DepthStencilState *depth = NULL;
++   ID3D11RasterizerState *raster = NULL;
++
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_OMGetBlendState)(
++      context, &blend, bindings->blend_factor, &bindings->sample_mask);
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_OMGetDepthStencilState)(
++      context, &depth, &bindings->stencil_ref);
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_RSGetState)(context, &raster);
++   bindings->blend = npt_d3d11_saved_index(indices, blend);
++   bindings->depth = npt_d3d11_saved_index(indices, depth);
++   bindings->raster = npt_d3d11_saved_index(indices, raster);
++   const bool ok = (!blend || bindings->blend) && (!depth || bindings->depth) &&
++                   (!raster || bindings->raster);
++   if (blend)
++      npt_com_release(blend);
++   if (depth)
++      npt_com_release(depth);
++   if (raster)
++      npt_com_release(raster);
++   return ok;
++}
++
+ static bool
+ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *record,
+@@ -224,11 +260,14 @@ npt_d3d11_capture_pipeline(struct hash_table *indices, struct npt_d3d11_record *
+    record->data.pipeline.scissors = scissor_count;
+    npt_d3d11_samplers samplers;
++   struct npt_d3d11_fixed_bindings fixed = {0};
+    return viewport_count <= ARRAY_SIZE(viewports) && scissor_count <= ARRAY_SIZE(scissors) &&
+           npt_d3d11_capture_samplers(indices, object, samplers) &&
++          npt_d3d11_capture_fixed_bindings(indices, object, &fixed) &&
+           npt_d3d11_write_payload(payload, capacity, offset, viewports,
+                                   viewport_count * sizeof(*viewports)) &&
+           npt_d3d11_write_payload(payload, capacity, offset, scissors,
+                                   scissor_count * sizeof(*scissors)) &&
+-          npt_d3d11_write_payload(payload, capacity, offset, samplers, sizeof(samplers));
++          npt_d3d11_write_payload(payload, capacity, offset, samplers, sizeof(samplers)) &&
++          npt_d3d11_write_payload(payload, capacity, offset, &fixed, sizeof(fixed));
+ }
+ 
+@@ -340,4 +379,52 @@ npt_d3d11_capture_attachments(struct npt_context *ctx, uint32_t *ids, uint32_t *
+ }
+ 
++union npt_d3d11_fixed_desc {
++   D3D11_DEPTH_STENCIL_DESC depth;
++   D3D11_RASTERIZER_DESC raster;
++   D3D11_RASTERIZER_DESC1 raster1;
++   D3D11_RASTERIZER_DESC2 raster2;
++   D3D11_BLEND_DESC blend;
++   D3D11_BLEND_DESC1 blend1;
++};
++
++static size_t
++npt_d3d11_fixed_desc_size(uint32_t type)
++{
++   switch (type) {
++   case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE: return sizeof(D3D11_DEPTH_STENCIL_DESC);
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE: return sizeof(D3D11_RASTERIZER_DESC);
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1: return sizeof(D3D11_RASTERIZER_DESC1);
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2: return sizeof(D3D11_RASTERIZER_DESC2);
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE: return sizeof(D3D11_BLEND_DESC);
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1: return sizeof(D3D11_BLEND_DESC1);
++   default: return 0;
++   }
++}
++
++static void
++npt_d3d11_fixed_get_desc(uint32_t type, void *object, union npt_d3d11_fixed_desc *desc)
++{
++   switch (type) {
++   case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE:
++      NPT_D3D11_METHOD(object, ID3D11DepthStencilState_GetDesc)(object, &desc->depth);
++      break;
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE:
++      NPT_D3D11_METHOD(object, ID3D11RasterizerState_GetDesc)(object, &desc->raster);
++      break;
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1:
++      NPT_D3D11_METHOD(object, ID3D11RasterizerState1_GetDesc1)(object, &desc->raster1);
++      break;
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2:
++      NPT_D3D11_METHOD(object, ID3D11RasterizerState2_GetDesc2)(object, &desc->raster2);
++      break;
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE:
++      NPT_D3D11_METHOD(object, ID3D11BlendState_GetDesc)(object, &desc->blend);
++      break;
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1:
++      NPT_D3D11_METHOD(object, ID3D11BlendState1_GetDesc1)(object, &desc->blend1);
++      break;
++   }
++}
++
+ static bool
+ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+@@ -401,4 +488,11 @@ npt_d3d11_capture_record(struct npt_context *ctx, struct hash_table *indices,
+    }
+ 
++   const size_t fixed_size = npt_d3d11_fixed_desc_size(record->type);
++   if (fixed_size) {
++      union npt_d3d11_fixed_desc desc = {0};
++      npt_d3d11_fixed_get_desc(record->type, object, &desc);
++      return npt_d3d11_write_payload(pixels, capacity, byte_count, &desc, fixed_size);
++   }
++
+    if (record->type == NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE) {
+       D3D11_SAMPLER_DESC desc = {0};
+@@ -481,5 +575,5 @@ npt_d3d11_pipeline_bytes(const struct npt_d3d11_record *record)
+    return record->data.pipeline.viewports * sizeof(D3D11_VIEWPORT) +
+           record->data.pipeline.scissors * sizeof(D3D11_RECT) +
+-          sizeof(npt_d3d11_samplers);
++          sizeof(npt_d3d11_samplers) + sizeof(struct npt_d3d11_fixed_bindings);
+ }
+ 
+@@ -501,4 +595,59 @@ npt_d3d11_validate_viewports(const struct npt_d3d11_record *record, const uint8_
+ }
+ 
++static void *
++npt_d3d11_fixed_create(uint32_t type, ID3D11Device *device,
++                       const union npt_d3d11_fixed_desc *desc)
++{
++   switch (type) {
++   case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE: {
++      ID3D11DepthStencilState *state = NULL;
++      return NPT_FAILED(NPT_D3D11_METHOD(device, ID3D11Device_CreateDepthStencilState)(
++         device, &desc->depth, &state)) ? NULL : state;
++   }
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE: {
++      ID3D11RasterizerState *state = NULL;
++      return NPT_FAILED(NPT_D3D11_METHOD(device, ID3D11Device_CreateRasterizerState)(
++         device, &desc->raster, &state)) ? NULL : state;
++   }
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1: {
++      void *device1 = NULL;
++      if (NPT_FAILED(npt_com_query_interface(device, &NPT_IID_ID3D11Device1, &device1)) || !device1)
++         return NULL;
++      ID3D11RasterizerState1 *state = NULL;
++      const HRESULT hr = NPT_D3D11_METHOD(device1, ID3D11Device1_CreateRasterizerState1)(
++         device1, &desc->raster1, &state);
++      npt_com_release(device1);
++      return NPT_FAILED(hr) ? NULL : state;
++   }
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2: {
++      void *device3 = NULL;
++      if (NPT_FAILED(npt_com_query_interface(device, &NPT_IID_ID3D11Device3, &device3)) || !device3)
++         return NULL;
++      ID3D11RasterizerState2 *state = NULL;
++      const HRESULT hr = NPT_D3D11_METHOD(device3, ID3D11Device3_CreateRasterizerState2)(
++         device3, &desc->raster2, &state);
++      npt_com_release(device3);
++      return NPT_FAILED(hr) ? NULL : state;
++   }
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE: {
++      ID3D11BlendState *state = NULL;
++      return NPT_FAILED(NPT_D3D11_METHOD(device, ID3D11Device_CreateBlendState)(
++         device, &desc->blend, &state)) ? NULL : state;
++   }
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1: {
++      void *device1 = NULL;
++      if (NPT_FAILED(npt_com_query_interface(device, &NPT_IID_ID3D11Device1, &device1)) || !device1)
++         return NULL;
++      ID3D11BlendState1 *state = NULL;
++      const HRESULT hr = NPT_D3D11_METHOD(device1, ID3D11Device1_CreateBlendState1)(
++         device1, &desc->blend1, &state);
++      npt_com_release(device1);
++      return NPT_FAILED(hr) ? NULL : state;
++   }
++   default:
++      return NULL;
++   }
++}
++
+ static void *
+ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+@@ -535,4 +684,20 @@ npt_d3d11_restore_record(const struct npt_d3d11_record *record, void **objects,
+       return shader;
+    }
++   case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE:
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE:
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1:
++   case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2:
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE:
++   case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1: {
++      const size_t size = npt_d3d11_fixed_desc_size(record->type);
++      union npt_d3d11_fixed_desc desc = {0};
++      if (size > capacity - *offset)
++         return NULL;
++      memcpy(&desc, pixels + *offset, size);
++      void *state = npt_d3d11_fixed_create(record->type, parent, &desc);
++      if (state)
++         *offset += size;
++      return state;
++   }
+    case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE: {
+       D3D11_SAMPLER_DESC desc;
+@@ -619,4 +784,10 @@ npt_d3d11_validate_records(const struct npt_d3d11_record *records, uint32_t coun
+       case NPT_OBJECT_TYPE_ID3D11PIXELSHADER:
+       case NPT_OBJECT_TYPE_ID3D11SAMPLERSTATE:
++      case NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE:
++      case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE:
++      case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1:
++      case NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2:
++      case NPT_OBJECT_TYPE_ID3D11BLENDSTATE:
++      case NPT_OBJECT_TYPE_ID3D11BLENDSTATE1:
+       case NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW: {
+          const uint32_t type = r->type == NPT_OBJECT_TYPE_ID3D11RENDERTARGETVIEW ?
+@@ -716,4 +887,50 @@ npt_d3d11_restore_samplers(const struct npt_d3d11_record *records, void **object
+ }
+ 
++static bool
++npt_d3d11_match_fixed_binding(const struct npt_d3d11_record *records, uint32_t count,
++                             uint32_t device, uint32_t index, uint32_t type)
++{
++   if (!index)
++      return true;
++   if (index > count)
++      return false;
++   const struct npt_d3d11_record *state = &records[index - 1];
++   if (state->primary != index || state->parent != device)
++      return false;
++   if (state->type == type)
++      return true;
++   if (type == NPT_OBJECT_TYPE_ID3D11BLENDSTATE)
++      return state->type == NPT_OBJECT_TYPE_ID3D11BLENDSTATE1;
++   if (type == NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE)
++      return state->type == NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE1 ||
++             state->type == NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE2;
++   return false;
++}
++
++static bool
++npt_d3d11_restore_fixed_bindings(const struct npt_d3d11_record *records, void **objects,
++                                ID3D11DeviceContext *context, uint32_t count,
++                                uint32_t device, const uint8_t *payload)
++{
++   struct npt_d3d11_fixed_bindings fixed;
++   memcpy(&fixed, payload, sizeof(fixed));
++   if (!npt_d3d11_match_fixed_binding(records, count, device, fixed.blend,
++                                     NPT_OBJECT_TYPE_ID3D11BLENDSTATE) ||
++       !npt_d3d11_match_fixed_binding(records, count, device, fixed.depth,
++                                     NPT_OBJECT_TYPE_ID3D11DEPTHSTENCILSTATE) ||
++       !npt_d3d11_match_fixed_binding(records, count, device, fixed.raster,
++                                     NPT_OBJECT_TYPE_ID3D11RASTERIZERSTATE))
++      return false;
++
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_OMSetBlendState)(
++      context, fixed.blend ? objects[fixed.blend - 1] : NULL,
++      fixed.blend_factor, fixed.sample_mask);
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_OMSetDepthStencilState)(
++      context, fixed.depth ? objects[fixed.depth - 1] : NULL, fixed.stencil_ref);
++   NPT_D3D11_METHOD(context, ID3D11DeviceContext_RSSetState)(
++      context, fixed.raster ? objects[fixed.raster - 1] : NULL);
++   return true;
++}
++
+ static bool
+ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **objects,
+@@ -759,6 +976,8 @@ npt_d3d11_restore_bindings(const struct npt_d3d11_record *records, void **object
+       const size_t scissor_bytes = r->data.pipeline.scissors * sizeof(*scissors);
+       memcpy(scissors, payloads[i] + viewport_bytes, scissor_bytes);
+-      if (!npt_d3d11_restore_samplers(records, objects, context, count, r->parent,
+-                                      payloads[i] + viewport_bytes + scissor_bytes))
++      const uint8_t *samplers = payloads[i] + viewport_bytes + scissor_bytes;
++      if (!npt_d3d11_restore_samplers(records, objects, context, count, r->parent, samplers) ||
++          !npt_d3d11_restore_fixed_bindings(records, objects, context, count, r->parent,
++                                            samplers + sizeof(npt_d3d11_samplers)))
+          return false;
+       NPT_D3D11_METHOD(context, ID3D11DeviceContext_RSSetViewports)(
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 8c5ede6..47b9e8b 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -369,5 +369,5 @@ virgl_renderer_neptune_transfer_texture(
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 5u
++#define VIRGL_RENDERER_NEPTUNE_D3D11_STATE_VERSION 6u
+ 
+ /* Host-only DXMT target checkpoint. The host provides a dedicated SHM blob

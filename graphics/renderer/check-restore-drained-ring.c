@@ -15,7 +15,7 @@ enum {
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
    checkpoint_id = 7, graph_id = 9, view_id = 41, deferred_id = 43, vertex_id = 47, pixel_id = 49,
-   sampler_id = 51, sampler_slot = 5,
+   sampler_id = 51, sampler_slot = 5, rasterizer_id = 53,
    reply_offset = 2048, reply_size = 512, control_offset = 3072,
    desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
@@ -376,6 +376,74 @@ expect_bound_sampler(uint8_t *bytes)
 }
 
 static void
+create_bound_rasterizer(void)
+{
+   const D3D11_RASTERIZER_DESC desc = {
+      .FillMode = D3D11_FILL_SOLID,
+      .CullMode = D3D11_CULL_NONE,
+      .DepthBias = 1,
+      .DepthClipEnable = 1,
+   };
+   uint64_t words[16] = {0};
+   uint8_t *base = (void *)words, *cursor = base + sizeof(struct npt_command_header);
+   struct npt_command_header *header = (void *)base;
+   append64(&cursor, 1);
+   memcpy(cursor, &desc, sizeof(desc));
+   cursor += sizeof(desc);
+   append64(&cursor, rasterizer_id);
+   *header = (struct npt_command_header){
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device,
+                              NPT_METHOD_ID3D11Device_CreateRasterizerState),
+      .object_id = device_id, .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+
+   cursor = base + sizeof(*header);
+   append64(&cursor, rasterizer_id);
+   *header = (struct npt_command_header){
+      .cmd_type = CONTEXT_CMD(RSSetState), .object_id = immediate_id,
+      .cmd_size = cursor - base,
+   };
+   submit(base, header->cmd_size);
+}
+
+static void
+expect_bound_rasterizer(uint8_t *bytes)
+{
+   const uint32_t offset = control_offset + reply_size;
+   struct npt_cmd_set_reply_stream stream = {
+      .header = {
+         .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                            NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+         .cmd_size = sizeof(stream),
+      },
+      .res_id = resource_id, .offset = offset, .size = reply_size,
+   };
+   memset(bytes + offset, 0, reply_size);
+   submit(&stream, sizeof(stream));
+   struct {
+      struct npt_command_header header;
+      uint64_t requested_id;
+   } get = {
+      .header = {
+         .cmd_type = CONTEXT_CMD(RSGetState), .cmd_flags = NPT_CMD_FLAG_REPLY,
+         .object_id = immediate_id, .cmd_size = sizeof(get),
+      },
+      .requested_id = rasterizer_id + 100,
+   };
+   submit(&get, sizeof(get));
+   for (unsigned i = 0; i < 500; ++i) {
+      uint64_t id;
+      memcpy(&id, bytes + offset + sizeof(struct npt_reply_header), sizeof(id));
+      if (id == rasterizer_id)
+         return;
+      usleep(1000);
+   }
+   fprintf(stderr, "Rasterizer state did not return its original identity\n");
+   exit(34);
+}
+
+static void
 create_shader(const char *path, uint32_t type, uint64_t id)
 {
    uint64_t words[512] = {0};
@@ -671,8 +739,9 @@ int main(int argc, char **argv)
       if (graph) {
          create_bound_target();
          if (draw) {
-            create_draw_pipeline(argv[3], argv[4]);
             create_bound_sampler();
+            create_bound_rasterizer();
+            create_draw_pipeline(argv[3], argv[4]);
          }
          expect_bound_target(bytes); /* hold a second registration of view_id */
          if (virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph) == 0)
@@ -769,7 +838,7 @@ int main(int argc, char **argv)
             return 29;
          check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                "capture target graph");
-         if (state.graph.object_count != (draw ? 7 : 4) ||
+         if (state.graph.object_count != (draw ? 8 : 4) ||
              state.graph.state_size >= sizeof(state.graph_bytes))
             return 23;
          memcpy(state.graph_bytes, graph_memory, state.graph.state_size);
@@ -818,8 +887,10 @@ int main(int argc, char **argv)
             return 26;
          release_object(view_id);
          expect_bound_target(bytes);
-         if (draw)
+         if (draw) {
             expect_bound_sampler(bytes);
+            expect_bound_rasterizer(bytes);
+         }
       } else {
          struct virgl_renderer_neptune_texture_state invalid = state.texture;
          invalid.width = 0;
@@ -892,10 +963,10 @@ int main(int argc, char **argv)
             const uint64_t original_size = state.graph.state_size;
             check(virgl_renderer_neptune_checkpoint_d3d11_targets(context_id, false, &state.graph),
                   "capture the restored shaders again");
-            if (state.graph.object_count != 7 || state.graph.state_size != original_size)
+            if (state.graph.object_count != 8 || state.graph.state_size != original_size)
                return 32;
             puts("draw-restore: original VS, PS and viewport rendered four new pixels on the resumed ring");
-            puts("draw-restore: original pixel sampler binding survived in the resumed worker");
+            puts("draw-restore: original pixel sampler and rasterizer bindings survived in the resumed worker");
          } else {
             puts("graph-restore: original RTV identity and binding survived release; resumed Clear updated the saved texture");
          }

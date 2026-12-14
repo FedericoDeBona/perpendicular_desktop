@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — stati di rendering implementati, grafo Windows ancora incompleto.** La candidata ricrea i descrittori di blend, rasterizzazione e profondità/stencil e i binding nel contesto. La prova mirata recupera il rasterizer attivo. Nella copia Windows il contesto 61 enumera 85 oggetti su 103, contro i 39 del formato precedente. Prossimo passo, ricostruire le interfacce estese osservate e poi buffer, viste shader resource e input layout. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-degli-stati-di-rendering-direct3d)
+
 **14 dicembre — sampler D3D11 ripresi nella prova mirata.** Il renderer ricrea il descrittore e riaggancia il sampler al suo slot originale. Il contesto Windows 61 passa da 6 a 39 oggetti enumerati su 103, includendo i 33 sampler osservati. La cattura rifiuta ancora il grafo incompleto. Prossimo passo, ricostruire gli stati di blend, rasterizzazione e profondità/stencil e i relativi binding. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-dei-sampler-direct3d)
 
 **14 dicembre — misurato lo stato Direct3D che manca.** Il renderer arriva al contesto Neptune 61 e riesce a enumerare 6 oggetti sui 103 registrati. Mancano, tra gli altri, buffer, input layout, sampler, descrittori di blend, rasterizzazione e profondità, viste e interfacce D3D11 estese. Prossimo passo, ricostruire gli oggetti immutabili osservati con descrittore e identità originali, poi riprovare la cattura. L’esito nella VM principale resta aperto. [Evidenze](VERIFICATION.md#14-dicembre--oggetti-direct3d-della-sessione-windows)

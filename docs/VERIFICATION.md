@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Ripresa degli stati di rendering Direct3D
+
+- **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-fixed-state.patch) porta il grafo D3D11 alla versione 6. QEMU `bce0e2cf…`, renderer `97c4d9bd…`, server `68531fe6…`. Il grafo conserva i descrittori di blend, rasterizzazione e profondità/stencil, i binding del contesto, il fattore di blend, la maschera dei campioni e il riferimento stencil.
+- **Prova mirata, PASS circoscritto.** In un nuovo worker, i getter restituiscono lo stesso ID del sampler e del rasterizer nei binding originali. Il draw sulla coda ripresa cambia i pixel attesi e il grafo può essere acquisito di nuovo.
+- **Copia Windows, ripresa NON SUPERATA.** Con Secure Boot, il documento di prova non salvato e il programma D3D11 attivi, il contesto 61 enumera 85 oggetti su 103. Il totale cresce di 46, pari ai 5 stati di profondità/stencil, 15 di rasterizzazione e 26 di blend rilevati. Il salvataggio rifiuta ancora il grafo in 13,311 s. Il display nativo consegna fotogrammi a 3840×2160 nel processo sorgente. Ricevute e log locali in `QA/vmstate-windows-detached-20261214-4IU8ZW`.
+
 ## 14 dicembre — Ripresa dei sampler Direct3D
 
 - **Componenti.** La [patch](../graphics/renderer/checkpoint-d3d11-samplers.patch) porta il grafo D3D11 alla versione 5 e conserva il descrittore del sampler e gli slot dei sei stadi shader. QEMU `5cb6415c…`, renderer `e8baceb5…`, server `40ebe0e8…`. Le due ricostruzioni della coppia renderer/server hanno digest identici.
