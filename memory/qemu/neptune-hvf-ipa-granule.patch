@@ -1,0 +1,105 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index 5c1f930..bb8b389 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -149,11 +149,25 @@ static int perp_virgl_write_blob(QEMUFile *f, struct virtio_gpu_virgl_resource *
+     return qemu_file_get_error(f);
+ }
+ 
++static uint64_t perp_virgl_mapping_granule(void)
++{
++    AccelState *accel = current_accel();
++    if (accel && object_dynamic_cast(OBJECT(accel), ACCEL_CLASS_NAME("hvf")) &&
++        object_property_find(OBJECT(accel), "ipa-granule-size")) {
++        uint64_t configured = object_property_get_uint(OBJECT(accel), "ipa-granule-size",
++                                                       &error_abort);
++        if (configured) {
++            return configured;
++        }
++    }
++    return qemu_real_host_page_size();
++}
++
+ static bool perp_virgl_blob_range_valid(VirtIOGPU *g, uint64_t offset, uint64_t size)
+ {
+     uint64_t aperture = VIRTIO_GPU_BASE(g)->conf.hostmem;
+     return offset <= aperture && size <= aperture - offset &&
+-        QEMU_IS_ALIGNED(offset | size, qemu_real_host_page_size());
++        QEMU_IS_ALIGNED(offset | size, perp_virgl_mapping_granule());
+ }
+ 
+ static int perp_virgl_read_blob(QEMUFile *f, VirtIOGPU *g, uint32_t ctx, uint64_t *total)
+@@ -601,8 +615,17 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+         if (!perp_virgl_supported_blob(res) ||
+             ++nr_blobs > PERP_MAX_BLOBS || base->blob_size > PERP_MAX_BLOB_TOTAL - total ||
+             (res->mr && !perp_virgl_blob_range_valid(g, mapped, base->blob_size))) {
+-            error_report("Neptune checkpoint cannot preserve GPU resource %" PRIu32,
+-                         base->resource_id);
++            error_report("Neptune checkpoint cannot preserve GPU resource %" PRIu32
++                         " (create context=%" PRIu32 ", owner=%" PRIu32
++                         ", mem=%" PRIu32 ", flags=%#" PRIx32 ", blob=%" PRIu64
++                         ", bytes=%" PRIu64 ", mapped=%u, offset=%" PRIu64
++                         ", IPA=%" PRIu64 ", backing-changed=%u, owner-detached=%u)",
++                         base->resource_id, res->perp_create_context,
++                         res->perp_shm_context, res->perp_create_mem,
++                         res->perp_create_flags, res->perp_create_blob,
++                         base->blob_size, res->mr != NULL, mapped,
++                         perp_virgl_mapping_granule(),
++                         res->perp_backing_changed, res->perp_owner_detached);
+             return -ENOTSUP;
+         }
+         total += base->blob_size;
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index 73659f9..25dcaaa 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/accel.h"
+ #include "qemu-live.h"
+ #include "qemu/error-report.h"
+ #include "qemu/iov.h"
+@@ -52,6 +53,12 @@
+ struct virtio_gpu_virgl_resource {
+     struct virtio_gpu_simple_resource base;
+     MemoryRegion *mr;
++    uint32_t perp_create_context;
++    uint32_t perp_create_mem;
++    uint32_t perp_create_flags;
++    uint64_t perp_create_blob;
++    bool perp_backing_changed;
++    bool perp_owner_detached;
+     uint32_t perp_shm_context;
+     uint32_t perp_export_flags;
+     uint64_t perp_export_blob;
+@@ -887,6 +894,7 @@ static void virgl_resource_attach_backing(VirtIOGPU *g,
+         struct virtio_gpu_virgl_resource *r = virtio_gpu_virgl_find_resource(g, att_rb.resource_id);
+         if (r) {
+             r->perp_shm_context = 0;
++            r->perp_backing_changed = true;
+         }
+     }
+ }
+@@ -937,6 +945,7 @@ static void virgl_cmd_ctx_detach_resource(VirtIOGPU *g,
+     struct virtio_gpu_virgl_resource *r = virtio_gpu_virgl_find_resource(g, det_res.resource_id);
+     if (r && r->perp_shm_context == det_res.hdr.ctx_id) {
+         r->perp_shm_context = 0;
++        r->perp_owner_detached = true;
+     }
+ }
+ 
+@@ -1071,6 +1080,12 @@ static void virgl_cmd_resource_create_blob(VirtIOGPU *g,
+     }
+ 
+     res->base.dmabuf_fd = info.fd;
++    if (perp_neptune_vmstate_enabled(g)) {
++        res->perp_create_context = cblob.hdr.ctx_id;
++        res->perp_create_mem = cblob.blob_mem;
++        res->perp_create_flags = cblob.blob_flags;
++        res->perp_create_blob = cblob.blob_id;
++    }
+     if (perp_neptune_vmstate_enabled(g) && cblob.blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D) {
+         if (cblob.blob_id && perp_virgl_export_flags_valid(cblob.blob_flags)) {
+             res->perp_shm_context = cblob.hdr.ctx_id;

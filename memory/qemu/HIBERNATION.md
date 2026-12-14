@@ -116,6 +116,15 @@ e ricostruisce le texture importate con gli stessi ID. I due contesti
 possono importare l'uno dall'altro. Viene conservata anche la revoca
 del broker per le risorse che hanno avuto un import attivo.
 
+La [patch della granularità HVF](neptune-hvf-ipa-granule.patch) usa la
+dimensione IPA configurata dall'acceleratore per validare offset e
+dimensioni del BAR. Il profilo accelerato Windows usa pagine IPA da
+4 KiB anche su un host con pagine da 16 KiB. La prova isolata riprende
+i blob collocati a offset da 4 KiB con entrambi i renderer e il publisher
+nativo. Il desktop Windows raggiunge il controllo degli export staccati
+dal contesto creatore.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--checkpoint-di-windows-accelerato-e-granularità-hvf)
+
 Al comando di build aggiungi `--neptune-renderer` con l'output della
 [ricetta del renderer](../../graphics/renderer/README.md#ricostruzione-e-verifica)
 qualificata con la prova draw, `--virgl-generated-include` con la directory
