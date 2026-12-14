@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Oggetti Direct3D della sessione Windows
+
+- **Componenti.** La [diagnostica](../graphics/renderer/checkpoint-d3d11-diagnostics.patch) del formato D3D11 v4 registra le identità, i tipi numerici e i conteggi al rifiuto. Relink verificato contro la .114, QEMU `6e32602e…`, renderer `c34aada8…`, server `a3363f7e…`. Le verifiche mirate della ricetta riprendono il ring e confermano il disegno DXMT con gli stessi shader e viewport.
+- **Copia Windows, ripresa NON SUPERATA.** Prima della cattura l’app D3D11 ARM64 ha presentato, il publisher nativo ha restituito un frame a 3840×2160 e il testo non salvato è stato riletto dal controllo di Blocco note. Secure Boot attivo. Il salvataggio fallisce in 13,082 s quando il renderer individua 6 oggetti enumerabili sui 103 registrati nel contesto 61. QMP e lo scanout confermano il recupero della sessione originale.
+- **Inventario.** 5 stati di profondità/stencil, 8 buffer, 2 texture, 2 vertex shader, 2 pixel shader, 3 input layout, 33 sampler, 26 stati di blend, 15 stati di rasterizzazione, 2 viste shader resource, 1 vista render target, 1 contesto e 1 dispositivo D3D11. Vista, contesto e dispositivo usano anche interfacce estese. Traccia e ricevute locali in `QA/vmstate-windows-detached-20261214-4IU8ZW`. App principale e QCOW2 ordinario esclusi dalla prova.
+
 ## 14 dicembre — Ripresa del contesto di copia GDI
 
 - **Traccia Windows.** Su una copia APFS, il contesto 6 nasce con il nome `virgl-gdi-blt`, allega due superfici, poi altre due, e le stacca tutte. La traccia dall’avvio registra 74 submit da 56 byte. Il sorgente conservato del driver usa `VIRGL_CCMD_RESOURCE_COPY_REGION` e la candidata verifica l’opcode effettivo, i risultati del renderer e gli attachment rimasti.

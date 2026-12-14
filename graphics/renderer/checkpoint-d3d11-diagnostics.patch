@@ -1,0 +1,79 @@
+diff --git a/src/neptune/npt_d3d11_checkpoint.inc b/src/neptune/npt_d3d11_checkpoint.inc
+index 1fc72ad..c7f685d 100644
+--- a/src/neptune/npt_d3d11_checkpoint.inc
++++ b/src/neptune/npt_d3d11_checkpoint.inc
+@@ -78,6 +78,9 @@ npt_d3d11_enumerate(struct npt_context *ctx, struct hash_table *indices,
+          const uint32_t index = used + 1;
+          if (!identity->count || identity->ids[0] != primary->id ||
+-             !_mesa_hash_table_insert(indices, identity->unknown, (void *)(uintptr_t)index))
++             !_mesa_hash_table_insert(indices, identity->unknown, (void *)(uintptr_t)index)) {
++            npt_log("D3D11 checkpoint refused primary %" PRIu64 " type %u registrations %u",
++                    primary->id, primary->type, identity->count);
+             return false;
++         }
+          for (uint32_t j = 0; j < identity->count; j++) {
+             struct hash_entry *found = _mesa_hash_table_search(ctx->object_table,
+@@ -86,6 +89,10 @@ npt_d3d11_enumerate(struct npt_context *ctx, struct hash_table *indices,
+             if (used == count || !obj || obj->host_ptr != primary->host_ptr ||
+                 obj->type != primary->type || !obj->regs ||
+-                obj->regs > NPT_D3D11_MAX_REFS - refs)
++                obj->regs > NPT_D3D11_MAX_REFS - refs) {
++               npt_log("D3D11 checkpoint refused registration %" PRIu64
++                       " type %u for primary %" PRIu64 " type %u",
++                       identity->ids[j], obj ? obj->type : 0, primary->id, primary->type);
+                return false;
++            }
+             records[used] = (struct npt_d3d11_record){
+                .id = obj->id, .type = obj->type, .refs = obj->regs, .primary = index,
+@@ -96,5 +103,22 @@ npt_d3d11_enumerate(struct npt_context *ctx, struct hash_table *indices,
+       }
+    }
+-   return used == count;
++   if (used != count) {
++      uint32_t identities[NPT_OBJECT_TYPE_COUNT] = {0};
++      hash_table_foreach(ctx->identity_table, entry) {
++         const struct npt_identity *identity = entry->data;
++         struct hash_entry *first = _mesa_hash_table_search(ctx->object_table,
++                                                           &identity->primary_id);
++         const struct npt_object *obj = first ? first->data : NULL;
++         if (obj && obj->type < ARRAY_SIZE(identities))
++            identities[obj->type]++;
++      }
++      npt_log("D3D11 checkpoint enumerated %u of %u objects", used, count);
++      for (uint32_t type = 0; type < ARRAY_SIZE(identities); type++) {
++         if (identities[type])
++            npt_log("D3D11 checkpoint identity type %u count %u", type, identities[type]);
++      }
++      return false;
++   }
++   return true;
+ }
+ 
+@@ -366,7 +390,11 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+    uint32_t exports = 0;
+    uint32_t attachments[NPT_D3D11_MAX_ATTACHMENTS], attachment_count = 0;
+-   ok = ok && npt_d3d11_capture_attachments(ctx, attachments, &attachment_count) &&
+-      npt_d3d11_write_payload(blob->u.data, blob->size, &bytes, attachments,
+-                              attachment_count * sizeof(attachments[0]));
++   if (ok && (!npt_d3d11_capture_attachments(ctx, attachments, &attachment_count) ||
++              !npt_d3d11_write_payload(blob->u.data, blob->size, &bytes, attachments,
++                                       attachment_count * sizeof(attachments[0])))) {
++      npt_log("D3D11 checkpoint could not capture attachments after %u entries",
++              attachment_count);
++      ok = false;
++   }
+    for (uint32_t i = 1; ok && i <= count; i++) {
+       ok = npt_d3d11_capture_record(ctx, indices, records, objects, i, blob->u.data, blob->size, &bytes);
+@@ -378,5 +406,11 @@ npt_d3d11_capture(struct npt_context *ctx, struct npt_resource *blob,
+          exports++;
+    }
+-   ok = ok && exports == npt_d3d11_count_exports(ctx);
++   if (ok) {
++      uint32_t attached_exports = npt_d3d11_count_exports(ctx);
++      if (exports != attached_exports) {
++         npt_log("D3D11 checkpoint captured %u of %u exports", exports, attached_exports);
++         ok = false;
++      }
++   }
+    free(objects);
+    if (indices)
