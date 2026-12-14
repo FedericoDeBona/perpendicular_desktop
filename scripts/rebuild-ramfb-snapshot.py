@@ -158,8 +158,9 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
     trace_patch = REPO / 'memory/qemu/neptune-checkpoint-trace.patch'
     typed_copy_patch = REPO / 'memory/qemu/neptune-typed-copy-resources.patch'
     scanout_export_patch = REPO / 'memory/qemu/neptune-checkpoint-scanout-export.patch'
+    limits_patch = REPO / 'memory/qemu/neptune-checkpoint-limits.patch'
     for delta in (patch, scanout_patch, aliases_patch, granule_patch, detached_patch, copy_patch,
-                  trace_patch, typed_copy_patch, scanout_export_patch):
+                  trace_patch, typed_copy_patch, scanout_export_patch, limits_patch):
         run(['patch', '--batch', '--forward', '-p1', '-i', delta], cwd=staged)
     options = ['-I' + str(d) for d in (header_dir, generated, args.epoxy_include.resolve(strict=True),
                                        args.egl_include.resolve(strict=True))]
@@ -173,6 +174,7 @@ def build_neptune(run, commands, link, source, installed, runtime, out, args):
             'checkpointTracePatchSHA': digest(trace_patch),
             'typedCopyResourcePatchSHA': digest(typed_copy_patch),
             'scanoutExportPatchSHA': digest(scanout_export_patch),
+            'limitsPatchSHA': digest(limits_patch),
             'rendererLibrary': receipt['library'],
             'rendererServer': receipt['server']}
 

@@ -24,6 +24,7 @@ QEMU_PATCHES = {
     'checkpointTracePatchSHA': 'neptune-checkpoint-trace.patch',
     'typedCopyResourcePatchSHA': 'neptune-typed-copy-resources.patch',
     'scanoutExportPatchSHA': 'neptune-checkpoint-scanout-export.patch',
+    'limitsPatchSHA': 'neptune-checkpoint-limits.patch',
 }
 
 

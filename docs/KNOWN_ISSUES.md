@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — nuovo rifiuto dopo ripresa sullo stesso avvio del Mac.** Il checkpoint preparato è stato caricato conservando i due PID di prova. Il salvataggio successivo ha superato il limite precedente di 512 MiB di risorse Neptune; Windows è rimasto attivo con grafica nativa. Aumentati i limiti nel QEMU candidato; salvataggio e ripresa oltre la soglia verificati su ARM sintetico. [Evidenze](VERIFICATION.md#14-dicembre--limiti-neptune-dopo-la-riapertura)
+
 **14 dicembre — verifica del limite a 4 GiB/s nella main.** La scrittura confermata è scesa da 3,95 a 2,36 s sulla stessa sessione. Dopo entrambi i salvataggi Blocco note ha conservato il testo e accettato un’aggiunta, e la stessa app Direct3D ha prodotto un nuovo frame. Rimane da verificare la ripresa dopo spegnimento e riaccensione del Mac. [Evidenze](VERIFICATION.md#14-dicembre--limite-di-banda-e-formati-di-sospensione)
 
 **14 dicembre — flusso verificato nella VM principale.** «Salva stato e chiudi» termina Perpendicular, QEMU, TPM e worker. Riaprendo l’app si ritrovano lo stesso documento non salvato, ancora modificabile, e lo stesso processo Direct3D, che presenta un nuovo frame. Due cicli riusciti nella main con il grafo v20, il secondo con il limite di banda aggiornato. Un precedente rifiuto intermittente nel compositore è conservato nel diario. In quel caso Windows è rimasto operativo nella sessione sorgente. [Evidenze](VERIFICATION.md#14-dicembre--sospensione-e-ripresa-dal-menu-con-direct3d)

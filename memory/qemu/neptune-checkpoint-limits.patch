@@ -1,0 +1,18 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -5,9 +5,12 @@
+  */
+ #define PERP_MAX_CONTEXTS 256
+ #define PERP_MAX_BLOBS 4096
+ #define PERP_MAX_BLOB_SIZE (128 * MiB)
+-#define PERP_MAX_BLOB_TOTAL (512 * MiB)
+-#define PERP_GRAPH_CAPACITY (128 * MiB)
++/* The Windows compositor keeps several full-size scanout and intermediate
++ * surfaces live. Checkpoint these independently of the BAR mapping limit.
++ * These bounds also apply on load and do not change the stream layout. */
++#define PERP_MAX_BLOB_TOTAL (1024 * MiB)
++#define PERP_GRAPH_CAPACITY (256 * MiB)
+ #define PERP_MAX_GRAPH_TOTAL (512 * MiB)
+ #define PERP_RING_CAPACITY (64 * KiB)
+ #define PERP_CONTEXT_NEPTUNE 7

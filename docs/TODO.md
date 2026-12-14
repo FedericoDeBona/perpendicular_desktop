@@ -1105,6 +1105,8 @@ Il pacchetto LinkManager11.9 esaminato contiene driver Intel, non caricabili inv
 
 ## TODO-025 — Ibernazione e ripresa della VM
 
+**14 dicembre — verifica della main da ripetere con il nuovo budget Neptune.** Causa dell’ultimo rifiuto individuata nel limite aggregato delle risorse grafiche. Correzione del runtime e prova sintetica completate. Passi restanti: installare il QEMU qualificato nella canonica, verificare un salvataggio e una ripresa con documento e Direct3D, quindi preparare un nuovo checkpoint per la prova di spegnimento fisico del Mac. [Evidenze](VERIFICATION.md#14-dicembre--limiti-neptune-dopo-la-riapertura)
+
 **14 dicembre — provino per spegnimento pronto.** Salvataggio da menu completato a 4 GiB/s in 2,18 s con testo non salvato e Direct3D ancora aperti. Tutti i processi sorgente sono usciti. Il Mac va spento e riacceso prima di lanciare nuovamente Perpendicular. Verifica post-accensione da eseguire con gli identificativi e il testo di prova registrati in `QA/suspend-perf-20261214`. [Evidenze](VERIFICATION.md#14-dicembre--limite-di-banda-e-formati-di-sospensione)
 
 **14 dicembre — ottimizzazione verificata, prova dopo spegnimento del Mac in preparazione.** Limite a 4 GiB/s installato nella main. Sulla stessa sessione il tempo dal comando al file e ai metadati confermati è passato da 3,95 a 2,36 s. Ripresa del documento e Direct3D verificati a entrambe le velocità. Valutazione delle alternative conclusa nel perimetro delle prove descritte nel diario. Criterio ancora aperto: con il documento non salvato e il test Direct3D aperti, scegliere «Salva stato e chiudi», spegnere e riaccendere il Mac e verificare la stessa sessione dalla canonica. [Evidenze](VERIFICATION.md#14-dicembre--limite-di-banda-e-formati-di-sospensione)
