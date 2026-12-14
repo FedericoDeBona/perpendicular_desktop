@@ -1,5 +1,10 @@
 # Diario delle verifiche
 
+## 14 dicembre — Inventario grafico e texture alpha
+
+- **App principale, inventario v12, ripresa NON SUPERATA.** Avvio del runtime candidato nel bundle canonico .114 e sulla main. Il contesto VirGL2 14 ha due attachment e ha inviato un comando da 44 byte completato dal renderer. Il sorgente conservato del driver emette un comando di questa dimensione per assegnare il tipo alle due superfici blob prima delle copie GDI. L’opcode effettivo è da verificare. La diagnostica prosegue a CPU ferme, rende inutilizzabile il file parziale e rileva cinque contesti Neptune catturabili, fra cui due con 103 oggetti. Altri due rifiutano una texture 2D. Dopo 21,257 s la cattura fallisce e la sessione torna in esecuzione con il display nativo. Il bridge ha rifiutato il lancio delle app di prova durante la preparazione delle cartelle. Questo inventario riguarda il desktop e i contesti già presenti. Evidenze locali in `QA/vmstate-windows-detached-20261214-4IU8ZW/main-inventory-v12`.
+- **Prova mirata v13, PASS circoscritto.** Il worker ricostruisce una texture A8_UNORM e conserva tutti i pixel e la vista shader al suo slot originale. Lo stesso draw produce un nuovo fotogramma. Il primo tentativo di alimentare la fixture ha rifiutato un aggiornamento a payload corto. Il comando usa ora l’allineamento del protocollo. Le texture A8 esportate compaiono nel log Windows, mentre il formato preciso delle due texture rifiutate resta da confermare.
+
 ## 14 dicembre — Fence Direct3D e prima cattura nell’app principale
 
 - **Componenti.** Il [grafo v12](../graphics/renderer/checkpoint-d3d11-fences.patch) salva il valore completato delle fence D3D11 locali e i riferimenti allo slot di feedback. Ricrea Device5 e Context4 con gli ID originali. Rifiuta fence condivise e contesti con eventi non rappresentati. Il primo test di feedback falliva prima del ripristino della coda di polling. Spostato il nuovo segnale dopo la ripresa della coda.

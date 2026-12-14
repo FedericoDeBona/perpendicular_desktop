@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — inventario dei contesti nella main.** La diagnostica v12 acquisisce due grafi da 103 oggetti e tre grafi minori. Il contesto VirGL2 14 conserva due attachment dopo un comando di 44 byte. Due contesti Neptune rifiutano una texture 2D ciascuno. La prova mirata del grafo v13 conserva formato e pixel di A8_UNORM. È in corso la verifica della candidata nella main e dell’opcode VirGL2. [Evidenze](VERIFICATION.md#14-dicembre--inventario-grafico-e-texture-alpha)
+
 **14 dicembre — prima cattura della candidata nell’app principale.** Su richiesta le verifiche Windows proseguono direttamente nella main. Il grafo v12 ricrea Device5, Context4 e le fence D3D11 locali nella prova mirata. La main con il runtime candidato rifiuta il contesto VirGL2 14 e torna operativa con lo stesso documento non salvato e la stessa app 3D ancora in grado di presentare un fotogramma. Prossimo passo, misurare i comandi e gli attachment di quel contesto. Il bundle canonico .114 resta installato. [Evidenze](VERIFICATION.md#14-dicembre--fence-direct3d-e-prima-cattura-nellapp-principale)
 
 **14 dicembre — viste su buffer riprese nella prova mirata.** La risorsa della vista 99 è un buffer. Il grafo v11 ricrea il legame al buffer e lo slot shader. Nella verifica successiva Windows rifiuta il contesto 67 dopo aver enumerato 9 oggetti su 14. Tra i tipi mancanti ci sono la fence D3D11, Device5 e Context4. Prossimo passo, ricostruire il valore della fence e le interfacce osservate. La main conserva il runtime ordinario. [Evidenze](VERIFICATION.md#14-dicembre--ripresa-delle-viste-su-buffer-direct3d)
