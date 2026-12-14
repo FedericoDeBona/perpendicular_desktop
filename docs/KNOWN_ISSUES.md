@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — superfici VirGL2 riprese nella prova mirata.** La traccia nella main identifica il comando `PIPE_RESOURCE_SET_TYPE`. Il formato QEMU v6 conserva il tipo globale e le associazioni del contesto, poi esegue una nuova copia in QEMU e renderer nuovi. Nella prova precedente della main con grafo v13 restano texture immutabili o di staging e gli shader Hull e Domain. Verifica del nuovo formato QEMU nella main da fare. [Evidenze](VERIFICATION.md#14-dicembre--superfici-tipizzate-nel-contesto-di-copia-virgl2)
+
 **14 dicembre — inventario dei contesti nella main.** La diagnostica v12 acquisisce due grafi da 103 oggetti e tre grafi minori. Il contesto VirGL2 14 conserva due attachment dopo un comando di 44 byte. Due contesti Neptune rifiutano una texture 2D ciascuno. La prova mirata del grafo v13 conserva formato e pixel di A8_UNORM. È in corso la verifica della candidata nella main e dell’opcode VirGL2. [Evidenze](VERIFICATION.md#14-dicembre--inventario-grafico-e-texture-alpha)
 
 **14 dicembre — prima cattura della candidata nell’app principale.** Su richiesta le verifiche Windows proseguono direttamente nella main. Il grafo v12 ricrea Device5, Context4 e le fence D3D11 locali nella prova mirata. La main con il runtime candidato rifiuta il contesto VirGL2 14 e torna operativa con lo stesso documento non salvato e la stessa app 3D ancora in grado di presentare un fotogramma. Prossimo passo, misurare i comandi e gli attachment di quel contesto. Il bundle canonico .114 resta installato. [Evidenze](VERIFICATION.md#14-dicembre--fence-direct3d-e-prima-cattura-nellapp-principale)

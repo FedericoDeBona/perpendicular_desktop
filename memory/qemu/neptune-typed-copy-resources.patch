@@ -1,0 +1,423 @@
+diff --git a/hw/display/perp-neptune-checkpoint.inc b/hw/display/perp-neptune-checkpoint.inc
+index 5d17c83..ee35439 100644
+--- a/hw/display/perp-neptune-checkpoint.inc
++++ b/hw/display/perp-neptune-checkpoint.inc
+@@ -17,5 +17,6 @@ typedef struct PerpVirglContext {
+     char name[64];
+     GHashTable *copy_attachments;
+-    bool copy_has_state;
++    QemuThread copy_thread;
++    bool copy_has_state, copy_has_work;
+ } PerpVirglContext;
+ 
+@@ -83,32 +84,90 @@ static PerpVirglContext *perp_virgl_find_context(uint32_t id)
+ }
+ 
+-static void perp_virgl_track_copy_work(uint32_t id, const uint32_t *words,
+-                                        size_t bytes, int ret)
++static bool perp_virgl_copy_type_valid(const uint32_t *words, uint64_t size)
++{
++    uint32_t format = words[VIRGL_PIPE_RES_SET_TYPE_FORMAT];
++    uint32_t width = words[VIRGL_PIPE_RES_SET_TYPE_WIDTH];
++    uint32_t height = words[VIRGL_PIPE_RES_SET_TYPE_HEIGHT];
++    uint32_t stride = words[VIRGL_PIPE_RES_SET_TYPE_PLANE_STRIDE(0)];
++    uint32_t offset = words[VIRGL_PIPE_RES_SET_TYPE_PLANE_OFFSET(0)];
++
++    return words[0] == VIRGL_CMD0(VIRGL_CCMD_PIPE_RESOURCE_SET_TYPE, 0,
++                                  VIRGL_PIPE_RES_SET_TYPE_SIZE(1)) &&
++        (format == VIRGL_FORMAT_B8G8R8A8_UNORM ||
++         format == VIRGL_FORMAT_B8G8R8X8_UNORM || format == VIRGL_FORMAT_R8G8B8A8_UNORM) &&
++        words[VIRGL_PIPE_RES_SET_TYPE_BIND] == (VIRGL_BIND_RENDER_TARGET | VIRGL_BIND_SHARED) &&
++        !words[VIRGL_PIPE_RES_SET_TYPE_USAGE] &&
++        width && width <= 16384 && height && height <= 16384 &&
++        stride >= width * 4 && (uint64_t)stride * height + offset <= size;
++}
++
++static bool perp_virgl_record_copy_type(VirtIOGPU *g, PerpVirglContext *context,
++                                       const uint32_t *words)
++{
++    uint32_t id = words[VIRGL_PIPE_RES_SET_TYPE_RES_HANDLE];
++    struct virtio_gpu_virgl_resource *res = virtio_gpu_virgl_find_resource(g, id);
++
++    if (!res || !res->perp_export_blob || res->perp_backing_changed ||
++        !g_hash_table_contains(context->copy_attachments, GUINT_TO_POINTER(id)) ||
++        !perp_virgl_copy_type_valid(words, res->base.blob_size)) {
++        if (perp_virgl_checkpoint_trace()) {
++            error_report("Neptune copy context %" PRIu32 " cannot preserve type of resource %" PRIu32
++                         " (export=%u format=%" PRIu32 " bind=%#" PRIx32
++                         " width=%" PRIu32 " height=%" PRIu32 " stride=%" PRIu32
++                         " offset=%" PRIu32 " bytes=%" PRIu64 ")",
++                         context->id, id, res && res->perp_export_blob,
++                         words[VIRGL_PIPE_RES_SET_TYPE_FORMAT], words[VIRGL_PIPE_RES_SET_TYPE_BIND],
++                         words[VIRGL_PIPE_RES_SET_TYPE_WIDTH], words[VIRGL_PIPE_RES_SET_TYPE_HEIGHT],
++                         words[VIRGL_PIPE_RES_SET_TYPE_PLANE_STRIDE(0)],
++                         words[VIRGL_PIPE_RES_SET_TYPE_PLANE_OFFSET(0)], res ? res->base.blob_size : 0);
++        }
++        return false;
++    }
++
++    /* Typing affects the global renderer resource. Retain the first type,
++     * even if its context detaches or exits, until the guest unrefs the blob. */
++    if (!res->perp_copy_type[0]) {
++        memcpy(res->perp_copy_type, words, sizeof(res->perp_copy_type));
++    }
++    return !memcmp(res->perp_copy_type, words, sizeof(res->perp_copy_type));
++}
++
++static void perp_virgl_track_copy_work(VirtIOGPU *g, uint32_t id,
++                                      const uint32_t *words, size_t bytes, int ret)
+ {
+     PerpVirglContext *context = perp_virgl_find_context(id);
+-    const size_t copy_words = VIRGL_CMD_RESOURCE_COPY_REGION_SIZE + 1;
+-    const uint32_t header = VIRGL_CMD0(VIRGL_CCMD_RESOURCE_COPY_REGION, 0,
+-                                       VIRGL_CMD_RESOURCE_COPY_REGION_SIZE);
++    const uint32_t copy = VIRGL_CMD0(VIRGL_CCMD_RESOURCE_COPY_REGION, 0,
++                                   VIRGL_CMD_RESOURCE_COPY_REGION_SIZE);
++    const uint32_t type = VIRGL_CMD0(VIRGL_CCMD_PIPE_RESOURCE_SET_TYPE, 0,
++                                   VIRGL_PIPE_RES_SET_TYPE_SIZE(1));
++    const size_t count = bytes / sizeof(*words);
+ 
+     if (!context || !context->copy_attachments || context->copy_has_state) {
+         return;
+     }
+-    if (!ret && !(bytes % (copy_words * sizeof(*words)))) {
+-        for (size_t i = 0; i < bytes / sizeof(*words); i += copy_words) {
+-            if (words[i] == header) {
+-                continue;
+-            }
+-            if (perp_virgl_checkpoint_trace()) {
+-                error_report("Neptune copy context %" PRIu32 " submitted header %#" PRIx32
+-                             " at word %zu", id, words[i], i);
++    if (!ret && bytes % sizeof(*words) == 0) {
++        context->copy_has_work = true;
++        qemu_thread_get_self(&context->copy_thread);
++        size_t i = 0;
++        while (i < count) {
++            if (words[i] == copy && count - i >= VIRGL_CMD_RESOURCE_COPY_REGION_SIZE + 1) {
++                i += VIRGL_CMD_RESOURCE_COPY_REGION_SIZE + 1;
++            } else if (words[i] == type && count - i >= PERP_VIRGL_TYPE_DWORDS &&
++                       perp_virgl_record_copy_type(g, context, words + i)) {
++                i += PERP_VIRGL_TYPE_DWORDS;
++            } else {
++                if (perp_virgl_checkpoint_trace()) {
++                    error_report("Neptune copy context %" PRIu32 " submitted header %#" PRIx32
++                                 " at word %zu of %zu", id, words[i], i, count);
++                }
++                context->copy_has_state = true;
++                return;
+             }
+-            context->copy_has_state = true;
+-            return;
+         }
+         return;
+-    } else if (perp_virgl_checkpoint_trace()) {
+-        error_report("Neptune copy context %" PRIu32
+-                     " submitted %zu bytes, status %d, first header %#" PRIx32,
+-                     id, bytes, ret, bytes >= sizeof(*words) ? words[0] : 0);
++    }
++    if (perp_virgl_checkpoint_trace()) {
++        error_report("Neptune copy context %" PRIu32 " submitted %zu bytes, status %d",
++                     id, bytes, ret);
+     }
+     context->copy_has_state = true;
+@@ -128,4 +187,81 @@ static void perp_virgl_track_copy_attachment(uint32_t id, uint32_t res, bool att
+ }
+ 
++static bool perp_virgl_copy_attachments_valid(VirtIOGPU *g, const PerpVirglContext *ctx)
++{
++    if (!ctx->copy_attachments || ctx->copy_has_state ||
++        g_hash_table_size(ctx->copy_attachments) > PERP_MAX_BLOBS) {
++        return false;
++    }
++
++    GHashTableIter iter;
++    void *key;
++    g_hash_table_iter_init(&iter, ctx->copy_attachments);
++    while (g_hash_table_iter_next(&iter, &key, NULL)) {
++        struct virtio_gpu_virgl_resource *res = virtio_gpu_virgl_find_resource(g, GPOINTER_TO_UINT(key));
++        if (!res || !res->perp_export_blob || !res->perp_copy_type[0]) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static int perp_virgl_wait_copy_gl(uint32_t id)
++{
++    /* An empty submit selects the copy context without adding GPU work.
++     * Its single GL subcontext owns every recorded copy. */
++    int ret = virgl_renderer_submit_cmd(NULL, id, 0);
++    if (ret) {
++        return ret;
++    }
++    GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++    if (!fence) {
++        return -EIO;
++    }
++    GLenum waited = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000);
++    glDeleteSync(fence);
++    return waited == GL_ALREADY_SIGNALED || waited == GL_CONDITION_SATISFIED ? 0 : -EBUSY;
++}
++
++typedef struct PerpVirglCopyWait {
++    QemuSemaphore finished;
++    PerpVirglContext *context;
++    int result;
++} PerpVirglCopyWait;
++
++static void perp_virgl_wait_copy_bh(void *opaque)
++{
++    PerpVirglCopyWait *work = opaque;
++    work->result = qemu_thread_is_self(&work->context->copy_thread) ?
++        perp_virgl_wait_copy_gl(work->context->id) : -ENOTSUP;
++    qemu_sem_post(&work->finished);
++}
++
++static int perp_virgl_wait_copy_context(uint32_t id)
++{
++    PerpVirglContext *context = perp_virgl_find_context(id);
++    if (!context->copy_has_work) {
++        return 0;
++    }
++    if (qemu_thread_is_self(&context->copy_thread)) {
++        return perp_virgl_wait_copy_gl(id);
++    }
++
++    /* The outgoing migration thread cannot make the main loop's ANGLE
++     * context current. The VM's CPUs are stopped while the BH drains it. */
++    PerpVirglCopyWait work = { .context = context };
++    qemu_sem_init(&work.finished, 0);
++    aio_bh_schedule_oneshot(qemu_get_aio_context(), perp_virgl_wait_copy_bh, &work);
++    bool locked = bql_locked();
++    if (locked) {
++        bql_unlock();
++    }
++    qemu_sem_wait(&work.finished);
++    if (locked) {
++        bql_lock();
++    }
++    qemu_sem_destroy(&work.finished);
++    return work.result;
++}
++
+ static void perp_virgl_forget_resource_attachment(uint32_t id)
+ {
+@@ -610,4 +746,10 @@ static int perp_virgl_write_exports(QEMUFile *f, VirtIOGPU *g)
+         qemu_put_byte(f, res->perp_owner_detached ||
+                          perp_live_checkpoint_is_tainted(base->resource_id));
++        qemu_put_byte(f, res->perp_copy_type[0] != 0);
++        if (res->perp_copy_type[0]) {
++            for (unsigned i = 0; i < PERP_VIRGL_TYPE_DWORDS; i++) {
++                qemu_put_be32(f, res->perp_copy_type[i]);
++            }
++        }
+         if (res->perp_owner_detached) {
+             int ret = perp_virgl_write_detached_export(f, base->resource_id, base->blob_size);
+@@ -660,8 +802,18 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+     args.size = qemu_get_be64(f);
+     unsigned tainted = qemu_get_byte(f);
++    unsigned typed = qemu_get_byte(f);
++    uint32_t copy_type[PERP_VIRGL_TYPE_DWORDS] = { 0 };
++    if (typed == 1) {
++        for (unsigned i = 0; i < PERP_VIRGL_TYPE_DWORDS; i++) {
++            copy_type[i] = qemu_get_be32(f);
++        }
++    }
+     uint64_t bytes = args.ctx_id || args.size > PERP_MAX_BLOB_SIZE ? args.size :
+         ROUND_UP(args.size, qemu_real_host_page_size());
+ 
+-    if (tainted > 1 || !args.res_handle || virtio_gpu_find_resource(g, args.res_handle) ||
++    if (tainted > 1 || typed > 1 ||
++        (typed && (copy_type[VIRGL_PIPE_RES_SET_TYPE_RES_HANDLE] != args.res_handle ||
++                   !perp_virgl_copy_type_valid(copy_type, args.size))) ||
++        !args.res_handle || virtio_gpu_find_resource(g, args.res_handle) ||
+         (args.ctx_id ? !perp_virgl_is_neptune(perp_virgl_find_context(args.ctx_id)) : !tainted) ||
+         !args.blob_id || !args.size ||
+@@ -696,4 +848,5 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+     res->perp_export_flags = args.blob_flags;
+     res->perp_export_blob = args.blob_id;
++    memcpy(res->perp_copy_type, copy_type, sizeof(copy_type));
+     QTAILQ_INSERT_TAIL(&g->reslist, &res->base, next);
+     *total += bytes;
+@@ -701,4 +854,68 @@ static int perp_virgl_read_export(QEMUFile *f, VirtIOGPU *g, uint64_t *total)
+ }
+ 
++static int perp_virgl_restore_copy_types(VirtIOGPU *g)
++{
++    uint32_t ctx = 0;
++    int ret = 0;
++    struct virtio_gpu_simple_resource *base;
++
++    QTAILQ_FOREACH(base, &g->reslist, next) {
++        struct virtio_gpu_virgl_resource *res =
++            container_of(base, struct virtio_gpu_virgl_resource, base);
++        if (!res->perp_copy_type[0]) {
++            continue;
++        }
++        if (!ctx) {
++            for (ctx = UINT32_MAX; perp_virgl_find_context(ctx); ctx--) {
++            }
++            const char name[] = "perpendicular-restore-virgl-type";
++            ret = virgl_renderer_context_create_with_flags(ctx, VIRTIO_GPU_CAPSET_VIRGL2,
++                                                           sizeof(name) - 1, name);
++            if (ret) {
++                return ret;
++            }
++        }
++        virgl_renderer_ctx_attach_resource(ctx, base->resource_id);
++        ret = virgl_renderer_submit_cmd(res->perp_copy_type, ctx, PERP_VIRGL_TYPE_DWORDS);
++        if (ret) {
++            break;
++        }
++    }
++    if (ctx) {
++        virgl_renderer_context_destroy(ctx);
++    }
++    return ret;
++}
++
++static void perp_virgl_write_copy_attachments(QEMUFile *f, PerpVirglContext *ctx)
++{
++    GHashTableIter iter;
++    void *key;
++    qemu_put_be32(f, g_hash_table_size(ctx->copy_attachments));
++    g_hash_table_iter_init(&iter, ctx->copy_attachments);
++    while (g_hash_table_iter_next(&iter, &key, NULL)) {
++        qemu_put_be32(f, GPOINTER_TO_UINT(key));
++    }
++}
++
++static int perp_virgl_read_copy_attachments(QEMUFile *f, VirtIOGPU *g, PerpVirglContext *ctx)
++{
++    uint32_t count = qemu_get_be32(f);
++    if (count > PERP_MAX_BLOBS) {
++        return -E2BIG;
++    }
++    for (uint32_t i = 0; i < count; i++) {
++        uint32_t id = qemu_get_be32(f);
++        struct virtio_gpu_virgl_resource *res = virtio_gpu_virgl_find_resource(g, id);
++        if (!res || !res->perp_copy_type[0] ||
++            g_hash_table_contains(ctx->copy_attachments, GUINT_TO_POINTER(id))) {
++            return -EINVAL;
++        }
++        virgl_renderer_ctx_attach_resource(ctx->id, id);
++        perp_virgl_track_copy_attachment(ctx->id, id, true);
++    }
++    return qemu_file_get_error(f);
++}
++
+ static void perp_virgl_write_scanout(QEMUFile *f, VirtIOGPUBase *b)
+ {
+@@ -820,9 +1037,7 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+             PerpVirglContext *ctx = row;
+             bool neptune = perp_virgl_is_neptune(ctx);
+-            /* The GDI copy context only moves pixels between resources. Once
+-             * the resources are detached, it has no objects or bindings to
+-             * rebuild. Every other submitted command requires a real encoder. */
+-            bool drained_copy = ctx->copy_attachments && !ctx->copy_has_state &&
+-                !g_hash_table_size(ctx->copy_attachments);
++            /* The GDI context uses only typed shared surfaces and copies.
++             * Other VirGL commands and attachments need a full encoder. */
++            bool drained_copy = perp_virgl_copy_attachments_valid(g, ctx);
+             if (!ctx->id || (!neptune && !drained_copy)) {
+                 unsigned attachments = ctx->copy_attachments ?
+@@ -855,4 +1070,11 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
+         if (!context->neptune) {
++            if (perp_virgl_copy_attachments_valid(g, perp_virgl_find_context(context->id))) {
++                ret = perp_virgl_wait_copy_context(context->id);
++                if (ret) {
++                    error_report("Neptune checkpoint could not drain VirGL context %" PRIu32 ": %d",
++                                 context->id, ret);
++                }
++            }
+             continue;
+         }
+@@ -908,4 +1130,10 @@ int perp_virgl_save(QEMUFile *f, void *opaque, size_t size,
+     }
+     if (!ret) {
++        for (unsigned i = 0; i < nr_ctx; i++) {
++            const PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
++            if (!context->neptune) {
++                perp_virgl_write_copy_attachments(f, perp_virgl_find_context(context->id));
++            }
++        }
+         perp_virgl_write_scanout(f, b);
+         ret = qemu_file_get_error(f);
+@@ -985,7 +1213,15 @@ int perp_virgl_load(QEMUFile *f, void *opaque, size_t size, const VMStateField *
+         }
+     }
++    ret = perp_virgl_restore_copy_types(g);
++    if (ret) {
++        return ret;
++    }
+     for (unsigned i = 0; i < nr_ctx; i++) {
+         PerpVirglCheckpointContext *context = &g_array_index(contexts, PerpVirglCheckpointContext, i);
+         if (!context->neptune) {
++            ret = perp_virgl_read_copy_attachments(f, g, perp_virgl_find_context(context->id));
++            if (ret) {
++                return ret;
++            }
+             continue;
+         }
+diff --git a/hw/display/virtio-gpu-gl.c b/hw/display/virtio-gpu-gl.c
+index a250131..38cea16 100644
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -172,6 +172,6 @@ void perp_virgl_clear_contexts(void);
+ static const VMStateDescription vmstate_perp_neptune = {
+     .name = "virtio-gpu/neptune",
+-    .version_id = 5,
+-    .minimum_version_id = 5,
++    .version_id = 6,
++    .minimum_version_id = 6,
+     .fields = (const VMStateField[]) {
+         VMSTATE_VIRTIO_DEVICE,
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index 479ddae..1583987 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -29,4 +29,7 @@
+ #include "system/runstate.h"
+ 
++#include "block/aio.h"
++#include "qemu/main-loop.h"
++#include "qemu/thread.h"
+ #include "ui/egl-helpers.h"
+ 
+@@ -34,6 +37,8 @@
+ #include <virglrenderer.h>
+ #include <virgl_protocol.h>
++#include <virgl_hw.h>
+ 
+ #define NATIVE_HANDLE_SUPPORT_VERSION (1)
++#define PERP_VIRGL_TYPE_DWORDS (1 + VIRGL_PIPE_RES_SET_TYPE_SIZE(1))
+ 
+ /*
+@@ -68,4 +73,5 @@ struct virtio_gpu_virgl_resource {
+     uint32_t perp_export_flags;
+     uint64_t perp_export_blob;
++    uint32_t perp_copy_type[PERP_VIRGL_TYPE_DWORDS];
+     /* RESOURCE_UNREF that arrived while the blob mapping was still being
+      * torn down; completed (virgl unref + response) once the MR finalizes. */
+@@ -819,5 +825,5 @@ static void virgl_cmd_submit_3d(VirtIOGPU *g,
+ 
+     int ret = virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4);
+-    perp_virgl_track_copy_work(cs.hdr.ctx_id, buf, cs.size, ret);
++    perp_virgl_track_copy_work(g, cs.hdr.ctx_id, buf, cs.size, ret);
+ 
+ out:
+@@ -865,5 +871,5 @@ static void virgl_cmd_transfer_to_host_3d(VirtIOGPU *g,
+                                                 (struct virgl_box *)&t3d.box,
+                                                 t3d.offset, NULL, 0);
+-    perp_virgl_track_copy_work(t3d.hdr.ctx_id, NULL, 0, ret);
++    perp_virgl_track_copy_work(g, t3d.hdr.ctx_id, NULL, 0, ret);
+ }
+ 
+@@ -884,5 +890,5 @@ virgl_cmd_transfer_from_host_3d(VirtIOGPU *g,
+                                                (struct virgl_box *)&tf3d.box,
+                                                tf3d.offset, NULL, 0);
+-    perp_virgl_track_copy_work(tf3d.hdr.ctx_id, NULL, 0, ret);
++    perp_virgl_track_copy_work(g, tf3d.hdr.ctx_id, NULL, 0, ret);
+ }
+ 
