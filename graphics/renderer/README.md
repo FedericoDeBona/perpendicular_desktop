@@ -23,6 +23,16 @@ Le ricevute private identificano quali input appartengono a ogni build. Non appl
 
 ## Ricostruzione e verifica
 
+`scripts/rebuild-neptune-ring.py` compila la candidata isolata per il
+ripristino di una coda Neptune svuotata. Usa il build locale della coppia
+renderer/server e verifica le sezioni ricostruite contro i binari distribuiti.
+Il [pin](restore-drained-ring.json) fissa i sorgenti della patch e l'header
+DXMT. La verifica esegue due worker successivi e controlla che il secondo
+consumi il comando dal cursore recuperato usando il numero di sequenza
+salvato. La candidata espone un'operazione host e richiede un blob ricreato
+prima della ripresa. La distribuzione della VM principale usa la coppia
+ordinaria. [Evidenze e limiti](../../docs/VERIFICATION.md#14-dicembre--ripristino-del-cursore-neptune-in-un-nuovo-worker)
+
 `prepare-native-wire2.py` prepara sorgenti da archivi, generatore e inventari pinned. `package-native-wire2.py` confeziona soltanto gli output della coppia originariamente qualificata; non è il confezionatore universale di host-7. I vecchi adattatori `rebuild-native-renderer.py` e `rebuild-local-graphics.py` richiedono le proprie basi e non aggiornano automaticamente il runtime Wire2 corrente.
 
 `scripts/rebuild-native-export.py` conserva la ricetta dell’export host e richiede `.build/Native3D` e un riferimento coerente. La presenza dello script non dimostra che gli input di ogni ricetta storica siano ancora disponibili o che una ricostruzione identica sia stata verificata dopo la pulizia. Per cambiare il renderer partire dagli input privati host-7, produrre una nuova coppia, registrare provenienza e qualificare il passaggio interessato nell’app reale.

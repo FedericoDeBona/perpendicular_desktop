@@ -1,0 +1,497 @@
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -253,6 +253,17 @@
+    ctx->fence_eventfd = fence_eventfd;
+ 
+    return true;
++}
++
++static bool
++render_context_dispatch_restore_neptune_ring(
++   struct render_context *ctx, const union render_context_op_request *request,
++   UNUSED const int *fds, UNUSED int fd_count)
++{
++   const int32_t result =
++      render_state_restore_neptune_ring(ctx, &request->restore_neptune_ring.ring)
++         ? 0 : -EINVAL;
++   return render_socket_send_reply(&ctx->socket, &result, sizeof(result));
+ }
+ 
+ static bool
+@@ -288,6 +299,7 @@
+       RENDER_CONTEXT_DISPATCH(SUBMIT_CMD, submit_cmd, 0),
+       RENDER_CONTEXT_DISPATCH(SUBMIT_FENCE, submit_fence, 0),
+       RENDER_CONTEXT_DISPATCH(ATTACH_FENCE_SOCKET, attach_fence_socket, 1),
++      RENDER_CONTEXT_DISPATCH(RESTORE_NEPTUNE_RING, restore_neptune_ring, 0),
+ #undef RENDER_CONTEXT_DISPATCH
+    };
+ 
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -9,6 +9,7 @@
+ #include <stdint.h>
+ 
+ #include "virgl_resource.h"
++#include "virglrenderer.h"
+ 
+ /* this covers the command line options and the socket type */
+ #define RENDER_SERVER_VERSION 0
+@@ -40,6 +41,7 @@
+    RENDER_CONTEXT_OP_SUBMIT_CMD,
+    RENDER_CONTEXT_OP_SUBMIT_FENCE,
+    RENDER_CONTEXT_OP_ATTACH_FENCE_SOCKET,
++   RENDER_CONTEXT_OP_RESTORE_NEPTUNE_RING,
+ 
+    RENDER_CONTEXT_OP_COUNT,
+ };
+@@ -238,6 +240,11 @@
+    struct render_context_op_header header;
+ };
+ 
++struct render_context_op_restore_neptune_ring_request {
++   struct render_context_op_header header;
++   struct virgl_renderer_neptune_ring_state ring;
++};
++
+ union render_context_op_request {
+    struct render_context_op_header header;
+    struct render_context_op_nop_request nop;
+@@ -248,6 +255,7 @@
+    struct render_context_op_submit_cmd_request submit_cmd;
+    struct render_context_op_submit_fence_request submit_fence;
+    struct render_context_op_attach_fence_socket_request attach_fence_socket;
++   struct render_context_op_restore_neptune_ring_request restore_neptune_ring;
+ };
+ 
+ #ifdef __APPLE__
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -308,6 +308,23 @@
+ }
+ 
+ bool
++render_state_restore_neptune_ring(
++   struct render_context *ctx, const struct virgl_renderer_neptune_ring_state *ring)
++{
++#ifdef ENABLE_NEPTUNE
++   if (ctx->backend != RENDER_BACKEND_NEPTUNE)
++      return false;
++
++   SCOPE_LOCK_RENDERER();
++   return npt_renderer_restore_drained_ring(ctx->ctx_id, ring);
++#else
++   (void)ctx;
++   (void)ring;
++   return false;
++#endif
++}
++
++bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+    struct render_context *ctx = render_state_lookup_context(ctx_id);
+--- a/server/render_state.h
++++ b/server/render_state.h
+@@ -22,6 +22,10 @@
+ 
+ void
+ render_state_destroy_context(uint32_t ctx_id);
++
++bool
++render_state_restore_neptune_ring(
++   struct render_context *ctx, const struct virgl_renderer_neptune_ring_state *ring);
+ 
+ bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+--- a/src/neptune/npt_renderer.c
++++ b/src/neptune/npt_renderer.c
+@@ -17,6 +17,7 @@
+ #include "npt_context.h"
+ #include "npt_library.h"
+ #include "npt_profile.h"
++#include "npt_ring.h"
+ 
+ struct npt_renderer_state {
+    const struct npt_renderer_callbacks *cbs;
+@@ -236,6 +237,14 @@
+ }
+ 
+ bool
++npt_renderer_restore_drained_ring(
++   uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring)
++{
++   struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
++   return ctx && npt_ring_restore_drained(ctx, ring);
++}
++
++bool
+ npt_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+    struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
+--- a/src/neptune/npt_renderer.h
++++ b/src/neptune/npt_renderer.h
+@@ -54,6 +54,10 @@
+ npt_renderer_destroy_context(uint32_t ctx_id);
+ 
+ bool
++npt_renderer_restore_drained_ring(
++   uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring);
++
++bool
+ npt_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+ 
+ bool
+--- a/src/neptune/npt_ring.c
++++ b/src/neptune/npt_ring.c
+@@ -67,13 +67,19 @@
+ }
+ 
+ static bool
+-npt_ring_init_control(struct npt_ring *ring, const struct npt_ring_layout *layout)
++npt_ring_init_control(struct npt_ring *ring, const struct npt_ring_layout *layout,
++                      const uint32_t *restored_head)
+ {
+    struct npt_ring_control *ctrl = &ring->control;
+ 
+    ctrl->head = get_resource_pointer(layout->resource, layout->head.begin);
+    ctrl->tail = get_resource_pointer(layout->resource, layout->tail.begin);
+    ctrl->status = get_resource_pointer(layout->resource, layout->status.begin);
++
++   if (restored_head) {
++      return *ctrl->head == *restored_head && *ctrl->tail == *restored_head &&
++             !(*ctrl->status & NPT_RING_STATUS_FATAL_BIT);
++   }
+ 
+    /* head and status are host-owned: reject pre-populated values. */
+    if (*ctrl->head || *ctrl->status) {
+@@ -129,10 +135,10 @@
+    ring->dispatch.decoder = &ring->decoder;
+ }
+ 
+-struct npt_ring *
+-npt_ring_create(const struct npt_ring_layout *layout,
+-                struct npt_context *ctx,
+-                uint64_t idle_timeout)
++static struct npt_ring *
++npt_ring_allocate(const struct npt_ring_layout *layout,
++                  struct npt_context *ctx, uint64_t idle_timeout,
++                  const uint32_t *restored_head)
+ {
+    struct npt_ring *ring = calloc(1, sizeof(*ring));
+    if (!ring)
+@@ -140,10 +146,12 @@
+ 
+    ring->resource = layout->resource;
+ 
+-   if (!npt_ring_init_control(ring, layout))
++   if (!npt_ring_init_control(ring, layout, restored_head))
+       goto err_init_control;
+ 
+    npt_ring_init_buffer(ring, layout);
++   if (restored_head)
++      ring->buffer.cur = *restored_head;
+    npt_ring_init_extra(ring, layout);
+ 
+    ring->cmd = malloc(ring->buffer.size);
+@@ -196,6 +204,13 @@
+ err_init_control:
+    free(ring);
+    return NULL;
++}
++
++struct npt_ring *
++npt_ring_create(const struct npt_ring_layout *layout,
++                struct npt_context *ctx, uint64_t idle_timeout)
++{
++   return npt_ring_allocate(layout, ctx, idle_timeout, NULL);
+ }
+ 
+ void
+@@ -957,6 +972,97 @@
+    }
+ }
+ 
++static bool
++npt_ring_publish(struct npt_context *ctx, struct npt_ring *ring, uint64_t id,
++                 uint32_t monitor_period, bool priority_valid, int32_t priority)
++{
++   ring->id = id;
++
++   /* Arm the ring as monitored and stamp a first ALIVE heartbeat before
++    * publishing it to ctx->rings, under the same lock the monitor thread
++    * scans.  The monitor is the only writer of the ALIVE bit and ticks
++    * lazily on monitor_report_period_us, which is slower than the guest's
++    * ring watchdog: without a heartbeat stamped before the ring is
++    * reachable, the watchdog can observe a created-but-unserviced ring
++    * and tear it down. */
++   mtx_lock(&ctx->ring_mutex);
++   if (monitor_period) {
++      ring->monitor = true;
++      npt_ring_set_status_bits(ring, NPT_RING_STATUS_ALIVE_BIT);
++   }
++   if (!list_is_empty(&ctx->rings))
++      atomic_store_explicit(&ctx->multi_ring, true, memory_order_release);
++   list_addtail(&ring->head, &ctx->rings);
++   cnd_broadcast(&ctx->ring_cond);
++   mtx_unlock(&ctx->ring_mutex);
++
++   if (monitor_period &&
++       !npt_context_ring_monitor_init(ctx, monitor_period)) {
++      /* Nothing will refresh that heartbeat without a monitor thread, so
++       * fail loudly and let the guest tear down rather than leave it
++       * spinning its watchdog to a hard abort.  Unpublish on the way out:
++       * the ring reached ctx->rings but never started, and teardown walks
++       * that list expecting every entry to own a running thread. */
++      npt_log("create_ring: failed to start ring monitor for ring %"
++              PRIu64, id);
++      mtx_lock(&ctx->ring_mutex);
++      npt_ring_destroy(ring);
++      mtx_unlock(&ctx->ring_mutex);
++      return false;
++   }
++
++   if (priority_valid) {
++      ring->prio_valid = true;
++      ring->prio = (int)priority;
++   }
++
++   npt_ring_start(ring);
++   if (!ring->started) {
++      mtx_lock(&ctx->ring_mutex);
++      npt_ring_destroy(ring);
++      mtx_unlock(&ctx->ring_mutex);
++      return false;
++   }
++
++   npt_log("created ring %" PRIu64 " for context %u (blob res_id=%u)",
++           id, ctx->ctx_id, ring->resource->res_id);
++   return true;
++}
++
++bool
++npt_ring_restore_drained(
++   struct npt_context *ctx, const struct virgl_renderer_neptune_ring_state *state)
++{
++   if (state->version != VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION ||
++       ctx->cs_fatal_error || state->priority_valid > 1 ||
++       npt_ring_find_by_id(ctx, state->ring_id))
++      return false;
++
++   struct npt_resource *res = npt_context_get_resource(ctx, state->resource_id);
++   if (!res || res->fd_type != VIRGL_RESOURCE_FD_SHM)
++      return false;
++
++   const struct npt_ring_layout layout = {
++      .resource = res,
++      .head = NPT_REGION_INIT(state->head_offset, sizeof(uint32_t)),
++      .tail = NPT_REGION_INIT(state->tail_offset, sizeof(uint32_t)),
++      .status = NPT_REGION_INIT(state->status_offset, sizeof(uint32_t)),
++      .buffer = NPT_REGION_INIT(state->buffer_offset, state->buffer_size),
++      .extra = NPT_REGION_INIT(state->extra_offset, state->extra_size),
++   };
++   if (!npt_ring_validate_layout(&layout))
++      return false;
++
++   struct npt_ring *ring = npt_ring_allocate(&layout, ctx, state->idle_timeout,
++                                             &state->head);
++   if (!ring)
++      return false;
++
++   ring->virtqueue_seqno = state->virtqueue_seqno;
++   return npt_ring_publish(ctx, ring, state->ring_id, state->monitor_report_period_us,
++                           state->priority_valid, state->priority);
++}
++
+ bool
+ npt_ring_create_from_cmd(struct npt_context *ctx,
+                          const struct npt_cmd_create_ring *cmd)
+@@ -1005,51 +1111,8 @@
+       return false;
+    }
+ 
+-   ring->id = cmd->ring_id;
+-
+-   /* Arm the ring as monitored and stamp a first ALIVE heartbeat before
+-    * publishing it to ctx->rings, under the same lock the monitor thread
+-    * scans.  The monitor is the only writer of the ALIVE bit and ticks
+-    * lazily on monitor_report_period_us, which is slower than the guest's
+-    * ring watchdog: without a heartbeat stamped before the ring is
+-    * reachable, the watchdog can observe a created-but-unserviced ring
+-    * and tear it down. */
+-   mtx_lock(&ctx->ring_mutex);
+-   if (cmd->monitor_report_period_us) {
+-      ring->monitor = true;
+-      npt_ring_set_status_bits(ring, NPT_RING_STATUS_ALIVE_BIT);
+-   }
+-   if (!list_is_empty(&ctx->rings))
+-      atomic_store_explicit(&ctx->multi_ring, true, memory_order_release);
+-   list_addtail(&ring->head, &ctx->rings);
+-   cnd_broadcast(&ctx->ring_cond);
+-   mtx_unlock(&ctx->ring_mutex);
+-
+-   if (cmd->monitor_report_period_us &&
+-       !npt_context_ring_monitor_init(ctx, cmd->monitor_report_period_us)) {
+-      /* Nothing will refresh that heartbeat without a monitor thread, so
+-       * fail loudly and let the guest tear down rather than leave it
+-       * spinning its watchdog to a hard abort.  Unpublish on the way out:
+-       * the ring reached ctx->rings but never started, and teardown walks
+-       * that list expecting every entry to own a running thread. */
+-      npt_log("create_ring: failed to start ring monitor for ring %"
+-              PRIu64, cmd->ring_id);
+-      mtx_lock(&ctx->ring_mutex);
+-      npt_ring_destroy(ring);
+-      mtx_unlock(&ctx->ring_mutex);
+-      return false;
+-   }
+-
+-   if (cmd->priority_valid) {
+-      ring->prio_valid = true;
+-      ring->prio = (int)cmd->priority;
+-   }
+-
+-   npt_ring_start(ring);
+-
+-   npt_log("created ring %" PRIu64 " for context %u (blob res_id=%u)",
+-           cmd->ring_id, ctx->ctx_id, cmd->res_id);
+-   return true;
++   return npt_ring_publish(ctx, ring, cmd->ring_id, cmd->monitor_report_period_us,
++                           cmd->priority_valid, cmd->priority);
+ }
+ 
+ bool
+--- a/src/neptune/npt_ring.h
++++ b/src/neptune/npt_ring.h
+@@ -205,6 +205,12 @@
+  * already-decoded args and returns true on success; false on failure
+  * with the reason logged. */
+ 
++struct virgl_renderer_neptune_ring_state;
++
++bool
++npt_ring_restore_drained(
++   struct npt_context *ctx, const struct virgl_renderer_neptune_ring_state *ring);
++
+ bool
+ npt_ring_create_from_cmd(struct npt_context *ctx,
+                          const struct npt_cmd_create_ring *cmd);
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -403,6 +403,23 @@
+    }
+ 
+    return 0;
++}
++
++int
++proxy_context_restore_neptune_ring(
++   struct virgl_context *base, const struct virgl_renderer_neptune_ring_state *ring)
++{
++   struct proxy_context *ctx = (struct proxy_context *)base;
++   const struct render_context_op_restore_neptune_ring_request req = {
++      .header.op = RENDER_CONTEXT_OP_RESTORE_NEPTUNE_RING,
++      .ring = *ring,
++   };
++   int32_t result;
++   if (!proxy_socket_send_request(&ctx->socket, &req, sizeof(req)) ||
++       !proxy_socket_receive_reply(&ctx->socket, &result, sizeof(result)))
++      return -EIO;
++
++   return result;
+ }
+ 
+ static bool
+--- a/src/proxy/proxy_renderer.h
++++ b/src/proxy/proxy_renderer.h
+@@ -13,6 +13,7 @@
+ 
+ struct iovec;
+ struct virgl_context;
++struct virgl_renderer_neptune_ring_state;
+ 
+ struct proxy_renderer_cbs {
+    int (*get_server_fd)(uint32_t version);
+@@ -37,6 +38,10 @@
+                      uint32_t ctx_flags,
+                      size_t debug_len,
+                      const char *debug_name);
++
++int
++proxy_context_restore_neptune_ring(
++   struct virgl_context *base, const struct virgl_renderer_neptune_ring_state *ring);
+ 
+ #else /* ENABLE_RENDER_SERVER */
+ 
+--- a/src/virgl_context.c
++++ b/src/virgl_context.c
+@@ -33,8 +33,34 @@
+ #include "util/u_hash_table.h"
+ #include "util/u_pointer.h"
+ #include "virgl_util.h"
++#include "virglrenderer.h"
++
++#ifdef ENABLE_RENDER_SERVER
++#include "proxy/proxy_renderer.h"
++#include "virtgpu_drm.h"
++#endif
+ 
+ static struct util_hash_table *virgl_context_table;
++
++int virgl_renderer_neptune_restore_drained_ring(
++   uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring)
++{
++#ifdef ENABLE_RENDER_SERVER
++   if (!virgl_context_table || !ring ||
++       ring->version != VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION)
++      return -EINVAL;
++
++   struct virgl_context *ctx = virgl_context_lookup(ctx_id);
++   if (!ctx || ctx->capset_id != VIRTGPU_DRM_CAPSET_NEPTUNE)
++      return -EINVAL;
++
++   return proxy_context_restore_neptune_ring(ctx, ring);
++#else
++   (void)ctx_id;
++   (void)ring;
++   return -ENOTSUP;
++#endif
++}
+ 
+ static void
+ virgl_context_destroy_func(void *val)
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -289,6 +289,34 @@
+ 
+ VIRGL_EXPORT int virgl_renderer_context_create(uint32_t handle, uint32_t nlen, const char *name);
+ VIRGL_EXPORT void virgl_renderer_context_destroy(uint32_t handle);
++
++#define VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION 1u
++
++/* Host checkpoint data for a drained Neptune ring. Restore after recreating
++ * its blob and other renderer state with the guest CPUs still stopped. The
++ * original guest is the only writer of tail once it resumes. */
++struct virgl_renderer_neptune_ring_state {
++   uint64_t ring_id;
++   uint64_t idle_timeout;
++   uint64_t virtqueue_seqno;
++   uint32_t version;
++   uint32_t resource_id;
++   uint32_t head;
++   uint32_t head_offset;
++   uint32_t tail_offset;
++   uint32_t status_offset;
++   uint32_t buffer_offset;
++   uint32_t buffer_size;
++   uint32_t extra_offset;
++   uint32_t extra_size;
++   uint32_t monitor_report_period_us;
++   uint32_t priority_valid;
++   int32_t priority;
++};
++
++VIRGL_EXPORT int
++virgl_renderer_neptune_restore_drained_ring(
++   uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring);
+ 
+ /* Submit a command buffer for execution.  ctx_id is the context ID.
+  * ndw is the length of the buffer in 4-byte words.

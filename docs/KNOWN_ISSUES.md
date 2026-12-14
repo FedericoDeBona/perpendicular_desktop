@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — confermata una candidata per la coda Neptune.** Un'operazione host ricostruisce il cursore e la sequenza di una coda vuota in un nuovo worker. Il rifiuto della creazione ordinaria resta attivo. Gli oggetti 3D e l'integrazione con QEMU nel profilo principale sono ancora aperti. [Evidenze](VERIFICATION.md#14-dicembre--ripristino-del-cursore-neptune-in-un-nuovo-worker)
+
 **14 dicembre — ripresa del renderer 3D aperta.** Nella coppia installata la normale creazione del ring rifiuta gli indici e lo stato salvati da un ring già usato. Il renderer nuovo deve ricostruire anche il cursore interno del ring. Il contenuto di una texture D3D11 semplice è stato recuperato e poi modificato con un nuovo processo DXMT. Restano aperti gli oggetti Neptune, le code, lo scanout e la ripresa dell'applicazione 3D nella main. [Evidenze](VERIFICATION.md#14-dicembre--stato-3d-del-renderer-durante-la-ripresa)
 
 **14 dicembre — aperto sul profilo principale.** Il QEMU distribuito segnala `virgl`, NVMe, balloon HVF e virtio-mem HVF come incompatibili con la migrazione. Il formato raw delle variabili EFI blocca inoltre uno snapshot interno che includa tutti i nodi scrivibili. Nella prova software, la candidata ripristina il framebuffer `virtio-ramfb` e permette di leggere e modificare il documento in Windows PE in un nuovo processo QEMU. Il profilo principale resta da risolvere. Le prove di ibernazione S4 riportate sotto sono storiche. [Evidenze](VERIFICATION.md#14-dicembre--snapshot-qemu-e-ripresa-della-vm)

@@ -1,5 +1,7 @@
 # Piano di lavoro — desktop Windows su Mac
 
+**14 dicembre — comando manuale nella barra dei menu.** L'utente richiede di avviare la sospensione persistente da una voce esplicita, proposta come «Salva stato e chiudi». La scorciatoia ⌘Q esce dal criterio di verifica. Restano richiesti il rilascio delle risorse e la ripresa della stessa sessione con il 3D attivo nella VM principale. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
+
 **14 dicembre — obiettivo attivo sulla VM principale.** Dopo Esci o ⌘Q e la terminazione dei processi VM, la riapertura di Perpendicular deve recuperare automaticamente il documento non salvato e l'app 3D già in esecuzione. La verifica deve includere nuovo input e rendering accelerato nella stessa sessione. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
 
 **14 dicembre — requisito corrente per Esci e ⌘Q.** Salvare e ripristinare lo stato lato QEMU come fa UTM sui profili compatibili. La VM principale conserva il profilo accelerato e la X mantiene il comportamento della sola finestra. Le prove S4 restano nel diario. [TODO-025](TODO.md#todo-025--ibernazione-e-ripresa-della-vm)
