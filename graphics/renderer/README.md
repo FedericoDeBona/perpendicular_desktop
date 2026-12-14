@@ -42,6 +42,14 @@ condivisione. La prova verifica i pixel e poi usa lo stesso identificativo
 per un aggiornamento attraverso il ring ripreso.
 [Evidenze](../../docs/VERIFICATION.md#14-dicembre--identità-e-contenuto-d3d11-nel-renderer-ripreso)
 
+La [cattura dei ring](capture-neptune-rings.patch) aggiunge il parcheggio via
+host, l'esportazione dei descrittori della coda e il recupero del cursore dei
+canali di risposta. Il trasferimento D3D11 può avvenire mentre il ring resta
+parcheggiato. L'host deve avere fermato i produttori guest e atteso il ritiro
+dei fence. La prova verifica sia il nuovo processo sia la prosecuzione in
+quello originale dopo un tentativo rifiutato.
+[Evidenze](../../docs/VERIFICATION.md#14-dicembre--acquisizione-di-ring-risposte-e-texture-nello-stesso-checkpoint)
+
 `prepare-native-wire2.py` prepara sorgenti da archivi, generatore e inventari pinned. `package-native-wire2.py` confeziona soltanto gli output della coppia originariamente qualificata; non è il confezionatore universale di host-7. I vecchi adattatori `rebuild-native-renderer.py` e `rebuild-local-graphics.py` richiedono le proprie basi e non aggiornano automaticamente il runtime Wire2 corrente.
 
 `scripts/rebuild-native-export.py` conserva la ricetta dell’export host e richiede `.build/Native3D` e un riferimento coerente. La presenza dello script non dimostra che gli input di ogni ricetta storica siano ancora disponibili o che una ricostruzione identica sia stata verificata dopo la pulizia. Per cambiare il renderer partire dagli input privati host-7, produrre una nuova coppia, registrare provenienza e qualificare il passaggio interessato nell’app reale.

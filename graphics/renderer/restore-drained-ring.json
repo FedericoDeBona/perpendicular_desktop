@@ -1,5 +1,5 @@
 {
-  "ring_state_version": 1,
+  "ring_state_version": 2,
   "sources": {
     "server/render_context.c": "8f466277f9abd93308fbce6b0c8cf4304af023870020fef4be13aa58e725a5d7",
     "server/render_protocol.h": "e6c721d1ebd361e65f751fc2e13f043ca08e8b80f934ae6d6720f0de061db92f",
@@ -14,6 +14,7 @@
     "src/neptune/npt_ring.h": "7489b8d0f501a8ea1c8d76eabc7dbe9017d504af75a54249c6fbb496d6c38ef3",
     "src/perp-sync/wire1-layout.h": "e4287fdb28e9fe6dc64976e98ca70faec87d14b633dd2ca5b1de3e11605eb10f",
     "src/proxy/proxy_context.c": "7f16fbf2cc8c4783dc6a2ddade3555d81a75719f67967ea3dcb6b56a92175300",
+    "src/proxy/proxy_context.h": "3064ee99e8068e6fdbb40c47f8608fdaa4ccf41d21b28d5e569a6059f0bbaf1c",
     "src/proxy/proxy_renderer.h": "76fb442cc877768085df7873979753c91b4a455bd3505071cde549692b231584",
     "src/virgl_context.c": "1efec3d14fb8ec5dab7d1c819d844758b95d21c2cf5287cc51d7313d962c8bff",
     "src/virglrenderer.h": "506ffc8478324d09d441526b4c679a8ef7ba01e8b3a9b72a0cda822af27217cb"

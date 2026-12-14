@@ -1,5 +1,11 @@
 # Diario delle verifiche
 
+## 14 dicembre — Acquisizione di ring, risposte e texture nello stesso checkpoint
+
+- **Base e candidata.** Verificata la coppia installata dal medesimo build rilinkato e confrontato con le sezioni Mach-O della .114. [La patch](../graphics/renderer/capture-neptune-rings.patch) parcheggia i worker dei ring con un limite complessivo di 250 ms, esporta i descrittori effettivi e preserva le posizioni dei canali di risposta. Durante la sosta del renderer è possibile leggere la texture via staging. Il primo relink incrementale ha cambiato l'offset di campi usati da unità precompilate e il worker ha fallito. I nuovi campi sono stati spostati in coda alle strutture interessate. Il nuovo build ha superato firma, gate dei simboli e prova con due worker.
+- **PASS, un contesto Neptune isolato.** Con una coda ancora in attesa di un numero di sequenza futuro, il checkpoint è stato rifiutato. Il worker originale ha continuato al segnale e ha poi ripreso anche dopo l'annullamento di un checkpoint riuscito. Al salvataggio finale la coda era a 168. Sono stati acquisiti il descrittore della coda, il blob, i pixel D3D11 e i cursori dei canali di risposta del controllo e del ring. Un nuovo worker li ha ripristinati e ha avanzato a 360. L'aggiornamento della texture con ID Wire2 37 ha prodotto i pixel attesi e le nuove risposte `GetDesc` sono state scritte dopo quelle già salvate. La prova rifiuta anche un cursore delle risposte fuori dal buffer.
+- **Perimetro.** La prova non avvia Windows. Usa un dispositivo D3D11 ricreato con gli stessi ID, una texture non condivisa e una coda svuotabile. L'API richiede che l'host abbia fermato i produttori guest e che i fence proxy siano già ritirati. Restano da catturare le dipendenze degli oggetti, lo stato degli altri contesti e lo scanout, e da collegare l'acquisizione all'intero ciclo QEMU. La VM principale conserva il renderer ordinario.
+
 ## 14 dicembre — Identità e contenuto D3D11 nel renderer ripreso
 
 - **Base M4.** Il builder ha rilinkato e confrontato le sezioni della .114 installata per `libvirglrenderer` e server. Usa la stessa libreria DXMT verificata nella prova precedente. Nessun avvio di Windows. Le patch di [ripristino](../graphics/renderer/restore-d3d11-texture.patch) e del ring sono applicate in una copia, con pin sorgente e gate sui due simboli lato host.

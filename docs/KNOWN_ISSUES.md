@@ -1215,6 +1215,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
 
+**14 dicembre — acquisizione Neptune verificata su un contesto isolato.** Una coda svuotata viene parcheggiata e ripresa con i cursori delle risposte e la texture. Il rifiuto di una coda ancora in attesa permette al worker originale di proseguire. Il grafo degli oggetti, lo scanout e lo snapshot del profilo principale restano aperti. [Evidenze](VERIFICATION.md#14-dicembre--acquisizione-di-ring-risposte-e-texture-nello-stesso-checkpoint)
+
 **14 dicembre — candidata D3D11 verificata su un contesto isolato.** Un worker nuovo ha ricreato la texture semplice sotto lo stesso ID conosciuto dal guest e ha eseguito il nuovo aggiornamento attraverso il ring ripreso. Restano aperti la cattura coerente dei ring attivi, il grafo degli oggetti condivisi, lo scanout e la ripresa nella VM principale. [Evidenze](VERIFICATION.md#14-dicembre--identità-e-contenuto-d3d11-nel-renderer-ripreso)
 
 **14 dicembre — confermata una candidata per la coda Neptune.** Un'operazione host ricostruisce il cursore e la sequenza di una coda vuota in un nuovo worker. Il rifiuto della creazione ordinaria resta attivo. Gli oggetti 3D e l'integrazione con QEMU nel profilo principale sono ancora aperti. [Evidenze](VERIFICATION.md#14-dicembre--ripristino-del-cursore-neptune-in-un-nuovo-worker)

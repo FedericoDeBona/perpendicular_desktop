@@ -18,6 +18,7 @@ SERVER = 'server/virgl_render_server'
 ARCHIVE = 'src/libvirgl.a'
 CHECKPOINT_SYMBOLS = {
     '_virgl_renderer_neptune_restore_drained_ring',
+    '_virgl_renderer_neptune_checkpoint_rings',
     '_virgl_renderer_neptune_transfer_texture',
 }
 
@@ -85,7 +86,7 @@ def main():
             raise ValueError('Baseline code and data differ: ' + member)
 
     patches = [RENDERER / name for name in ('restore-drained-ring.patch',
-                                             'restore-d3d11-texture.patch')]
+                                             'restore-d3d11-texture.patch', 'capture-neptune-rings.patch')]
     tree = out / 'source'
     run(['/bin/cp', '-cR', source, tree])
     for patch in patches:

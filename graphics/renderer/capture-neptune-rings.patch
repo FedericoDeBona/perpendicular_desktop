@@ -1,0 +1,649 @@
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -279,6 +279,22 @@
+    };
+    if (req->restore <= 1 &&
+        render_state_transfer_neptune_texture(ctx, req->restore, &reply.texture))
++      reply.status = 0;
++   return render_socket_send_reply(&ctx->socket, &reply, sizeof(reply));
++}
++
++static bool
++render_context_dispatch_checkpoint_neptune_rings(
++   struct render_context *ctx, const union render_context_op_request *request,
++   UNUSED const int *fds, UNUSED int fd_count)
++{
++   const struct render_context_op_checkpoint_neptune_rings_request *req =
++      &request->checkpoint_neptune_rings;
++   struct render_context_op_checkpoint_neptune_rings_reply reply = {
++      .status = -EINVAL,
++      .checkpoint = req->checkpoint,
++   };
++   if (render_state_checkpoint_neptune_rings(ctx, req->action, &reply.checkpoint))
+       reply.status = 0;
+    return render_socket_send_reply(&ctx->socket, &reply, sizeof(reply));
+ }
+@@ -318,6 +334,7 @@
+       RENDER_CONTEXT_DISPATCH(ATTACH_FENCE_SOCKET, attach_fence_socket, 1),
+       RENDER_CONTEXT_DISPATCH(RESTORE_NEPTUNE_RING, restore_neptune_ring, 0),
+       RENDER_CONTEXT_DISPATCH(TRANSFER_NEPTUNE_TEXTURE, transfer_neptune_texture, 0),
++      RENDER_CONTEXT_DISPATCH(CHECKPOINT_NEPTUNE_RINGS, checkpoint_neptune_rings, 0),
+ #undef RENDER_CONTEXT_DISPATCH
+    };
+ 
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -44,6 +44,7 @@
+    RENDER_CONTEXT_OP_RESTORE_NEPTUNE_RING,
+ 
+    RENDER_CONTEXT_OP_TRANSFER_NEPTUNE_TEXTURE,
++   RENDER_CONTEXT_OP_CHECKPOINT_NEPTUNE_RINGS,
+    RENDER_CONTEXT_OP_COUNT,
+ };
+ 
+@@ -257,6 +258,17 @@
+    struct virgl_renderer_neptune_texture_state texture;
+ };
+ 
++struct render_context_op_checkpoint_neptune_rings_request {
++   struct render_context_op_header header;
++   uint32_t action;
++   struct virgl_renderer_neptune_ring_checkpoint checkpoint;
++};
++
++struct render_context_op_checkpoint_neptune_rings_reply {
++   int32_t status;
++   struct virgl_renderer_neptune_ring_checkpoint checkpoint;
++};
++
+ union render_context_op_request {
+    struct render_context_op_header header;
+    struct render_context_op_nop_request nop;
+@@ -269,6 +281,7 @@
+    struct render_context_op_attach_fence_socket_request attach_fence_socket;
+    struct render_context_op_restore_neptune_ring_request restore_neptune_ring;
+    struct render_context_op_transfer_neptune_texture_request transfer_neptune_texture;
++   struct render_context_op_checkpoint_neptune_rings_request checkpoint_neptune_rings;
+ };
+ 
+ #ifdef __APPLE__
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -343,6 +343,25 @@
+ }
+ 
+ bool
++render_state_checkpoint_neptune_rings(
++   struct render_context *ctx, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request)
++{
++#ifdef ENABLE_NEPTUNE
++   if (ctx->backend != RENDER_BACKEND_NEPTUNE)
++      return false;
++
++   SCOPE_LOCK_RENDERER();
++   return npt_renderer_checkpoint_rings(ctx->ctx_id, action, request);
++#else
++   (void)ctx;
++   (void)action;
++   (void)request;
++   return false;
++#endif
++}
++
++bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+    struct render_context *ctx = render_state_lookup_context(ctx_id);
+--- a/server/render_state.h
++++ b/server/render_state.h
+@@ -32,6 +32,11 @@
+    struct render_context *ctx, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+ bool
++render_state_checkpoint_neptune_rings(
++   struct render_context *ctx, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request);
++
++bool
+ render_state_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+ 
+ bool
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -1325,7 +1325,7 @@
+       if (ret == thrd_busy || ret == thrd_timeout) {
+          mtx_lock(&ctx->ring_mutex);
+          list_for_each_entry (struct npt_ring, ring, &ctx->rings, head) {
+-            if (ring->monitor)
++            if (!ctx->checkpoint_rings_held && ring->monitor)
+                npt_ring_heartbeat(ring);
+          }
+          mtx_unlock(&ctx->ring_mutex);
+--- a/src/neptune/npt_context.h
++++ b/src/neptune/npt_context.h
+@@ -234,6 +234,8 @@
+    struct npt_dispatch_context dispatch;
+ 
+    struct list_head head;
++
++   atomic_bool checkpoint_rings_held;
+ };
+ 
+ /* Half of sync_queues[] is reserved rings, half is event proxies.
+--- a/src/neptune/npt_renderer.c
++++ b/src/neptune/npt_renderer.c
+@@ -253,6 +253,15 @@
+ }
+ 
+ bool
++npt_renderer_checkpoint_rings(
++   uint32_t ctx_id, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request)
++{
++   struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
++   return ctx && npt_checkpoint_rings(ctx, action, request);
++}
++
++bool
+ npt_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+    struct npt_context *ctx = npt_renderer_lookup_context(ctx_id);
+--- a/src/neptune/npt_renderer.h
++++ b/src/neptune/npt_renderer.h
+@@ -62,6 +62,11 @@
+    uint32_t ctx_id, bool restore, struct virgl_renderer_neptune_texture_state *texture);
+ 
+ bool
++npt_renderer_checkpoint_rings(
++   uint32_t ctx_id, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request);
++
++bool
+ npt_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+ 
+ bool
+--- a/src/neptune/npt_resource.c
++++ b/src/neptune/npt_resource.c
+@@ -772,9 +772,9 @@
+       return false;
+ 
+    mtx_lock(&ctx->ring_mutex);
+-   const bool no_workers = list_is_empty(&ctx->rings);
++   const bool idle_workers = list_is_empty(&ctx->rings) || ctx->checkpoint_rings_held;
+    mtx_unlock(&ctx->ring_mutex);
+-   if (!no_workers)
++   if (!idle_workers)
+       return false;
+ 
+    ID3D11Device *device = npt_context_lookup_object(
+--- a/src/neptune/npt_ring.c
++++ b/src/neptune/npt_ring.c
+@@ -145,6 +145,7 @@
+       return NULL;
+ 
+    ring->resource = layout->resource;
++   list_inithead(&ring->head);
+ 
+    if (!npt_ring_init_control(ring, layout, restored_head))
+       goto err_init_control;
+@@ -431,6 +432,22 @@
+ 
+    npt_cs_decoder_reset(dec);
+    return true;
++}
++
++static void
++npt_ring_park_for_checkpoint(struct npt_ring *ring)
++{
++   mtx_lock(&ring->mutex);
++   if (ring->checkpoint_requested && ring->started &&
++       ring->buffer.cur == npt_ring_load_tail(ring) && !ring->watch_pending &&
++       !npt_ring_feedback_pending(ring->context)) {
++      ring->checkpoint_parked = true;
++      cnd_broadcast(&ring->cond);
++      while (ring->checkpoint_requested && ring->started)
++         cnd_wait(&ring->cond, &ring->mutex);
++      ring->checkpoint_parked = false;
++   }
++   mtx_unlock(&ring->mutex);
+ }
+ 
+ static int
+@@ -499,6 +516,12 @@
+    uint32_t relax_iter = 0;
+    int ret = 0;
+    while (ring->started) {
++      if (unlikely(ring->checkpoint_requested)) {
++         npt_ring_park_for_checkpoint(ring);
++         if (!ring->started)
++            break;
++      }
++
+ #if defined(__APPLE__)
+       if (unlikely(!ring->qos_utility) &&
+           atomic_load_explicit(&ctx->multi_ring, memory_order_acquire)) {
+@@ -1029,12 +1052,199 @@
+    return true;
+ }
+ 
++static void
++npt_ring_checkpoint_request(struct npt_ring *ring, bool pause)
++{
++   mtx_lock(&ring->mutex);
++   ring->checkpoint_requested = pause;
++   cnd_broadcast(&ring->cond);
++   mtx_unlock(&ring->mutex);
++}
++
++static bool
++npt_ring_checkpoint_wait(struct npt_ring *ring, uint64_t deadline)
++{
++   mtx_lock(&ring->mutex);
++   while (ring->started && !ring->checkpoint_parked) {
++      const uint64_t now = npt_ring_now();
++      if (!now || now >= deadline)
++         break;
++      npt_ring_cond_wait_ns(ring, deadline - now);
++   }
++   const bool parked = ring->checkpoint_parked && ring->started;
++   mtx_unlock(&ring->mutex);
++   return parked;
++}
++
++static void
++npt_checkpoint_release_rings(struct npt_context *ctx)
++{
++   /* The render control thread owns the ring list for this transaction.
++    * The monitor may read it, but guests cannot publish new work here. */
++   list_for_each_entry (struct npt_ring, ring, &ctx->rings, head)
++      npt_ring_checkpoint_request(ring, false);
++   ctx->checkpoint_rings_held = false;
++}
++
++static bool
++npt_checkpoint_save_reply(
++   const struct npt_cs_encoder *enc, const struct npt_resource *output,
++   struct virgl_renderer_neptune_reply_stream_state *state)
++{
++   *state = (struct virgl_renderer_neptune_reply_stream_state){0};
++   const struct npt_resource *reply = enc->stream.resource;
++   if (!reply)
++      return true;
++
++   if (reply == output || reply->fd_type != VIRGL_RESOURCE_FD_SHM || !reply->u.data ||
++       enc->stream.busy || enc->stream.offset > UINT32_MAX || enc->stream.size > UINT32_MAX)
++      return false;
++   const uint8_t *start = reply->u.data + enc->stream.offset;
++   if (enc->cur < start || enc->cur - start > (ptrdiff_t)enc->stream.size)
++      return false;
++
++   *state = (struct virgl_renderer_neptune_reply_stream_state){
++      .resource_id = reply->res_id, .offset = enc->stream.offset,
++      .size = enc->stream.size, .position = enc->cur - start,
++   };
++   return true;
++}
++
++static bool
++npt_checkpoint_restore_reply(
++   struct npt_context *ctx, struct npt_cs_encoder *enc,
++   const struct virgl_renderer_neptune_reply_stream_state *state)
++{
++   if (!state->resource_id) {
++      if (state->offset || state->size || state->position)
++         return false;
++      npt_cs_encoder_set_stream_locked(enc, NULL, 0, 0);
++      return true;
++   }
++
++   struct npt_resource *reply = npt_context_get_resource(ctx, state->resource_id);
++   if (!reply || reply->fd_type != VIRGL_RESOURCE_FD_SHM || !reply->u.data ||
++       state->size > reply->size || state->offset > reply->size - state->size ||
++       state->position > state->size)
++      return false;
++
++   npt_cs_encoder_set_stream_locked(enc, reply, state->offset, state->size);
++   npt_cs_encoder_seek_stream_locked(enc, state->position);
++   return true;
++}
++
++static bool
++npt_ring_checkpoint_state(const struct npt_ring *ring,
++                          const struct npt_resource *output,
++                          struct virgl_renderer_neptune_ring_state *state)
++{
++   const uint8_t *base = ring->resource->u.data;
++   const uint32_t head = npt_ring_load_head(ring);
++   if (ring->buffer.cur != head || head != npt_ring_load_tail(ring) ||
++       ring->resource == output || (*ring->control.status & NPT_RING_STATUS_FATAL_BIT))
++      return false;
++
++   *state = (struct virgl_renderer_neptune_ring_state){
++      .ring_id = ring->id,
++      .idle_timeout = ring->idle_timeout,
++      .virtqueue_seqno = ring->virtqueue_seqno,
++      .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION,
++      .resource_id = ring->resource->res_id,
++      .head = head,
++      .head_offset = (const uint8_t *)ring->control.head - base,
++      .tail_offset = (const uint8_t *)ring->control.tail - base,
++      .status_offset = (const uint8_t *)ring->control.status - base,
++      .buffer_offset = ring->buffer.data - base,
++      .buffer_size = ring->buffer.size,
++      .extra_offset = ring->extra.offset,
++      .extra_size = npt_region_size(&ring->extra.region),
++      .monitor_report_period_us = ring->monitor ? ring->context->ring_monitor.report_period_us : 0,
++      .priority_valid = ring->prio_valid,
++      .priority = ring->prio,
++   };
++
++   return npt_checkpoint_save_reply(&ring->encoder, output, &state->reply);
++}
++
++bool
++npt_checkpoint_rings(struct npt_context *ctx,
++                     enum virgl_renderer_neptune_checkpoint_action action,
++                     struct virgl_renderer_neptune_ring_checkpoint *request)
++{
++   if (request->version != VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION)
++      return false;
++   request->ring_count = 0;
++   if (action == VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESUME) {
++      npt_checkpoint_release_rings(ctx);
++      return true;
++   }
++   if (ctx->checkpoint_rings_held || ctx->cs_fatal_error)
++      return false;
++   if (action == VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL)
++      return list_is_empty(&ctx->rings) &&
++             npt_checkpoint_restore_reply(ctx, &ctx->encoder, &request->control_reply);
++   if (action != VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE)
++      return false;
++
++   struct npt_resource *output = npt_context_pin_shm_resource(ctx, request->state_resource_id);
++   if (!output)
++      return false;
++
++   bool ok = false;
++   const uint64_t start = npt_ring_now();
++   const uint64_t deadline = start + 250ull * 1000 * 1000;
++   uint32_t count = 0;
++   if (!start)
++      goto done;
++   list_for_each_entry (struct npt_ring, ring, &ctx->rings, head) {
++      if (ring->resource == output ||
++          count >= output->size / sizeof(struct virgl_renderer_neptune_ring_state))
++         goto done;
++      count++;
++   }
++
++   /* Stop further heartbeat writes before copying the shared ring buffers.
++    * Taking the lock fences any heartbeat iteration already in progress. */
++   mtx_lock(&ctx->ring_mutex);
++   ctx->checkpoint_rings_held = true;
++   mtx_unlock(&ctx->ring_mutex);
++
++   list_for_each_entry (struct npt_ring, ring, &ctx->rings, head)
++      npt_ring_checkpoint_request(ring, true);
++   list_for_each_entry (struct npt_ring, ring, &ctx->rings, head) {
++      if (!npt_ring_checkpoint_wait(ring, deadline))
++         goto release;
++   }
++
++   /* These are additional context state, not included in the ring records. */
++   if (ctx->cs_fatal_error || ctx->sync_maps.count || npt_ring_feedback_pending(ctx) ||
++       !list_is_empty(&ctx->deferred_releases) ||
++       !npt_checkpoint_save_reply(&ctx->encoder, output, &request->control_reply))
++      goto release;
++
++   struct virgl_renderer_neptune_ring_state *states = (void *)output->u.data;
++   uint32_t index = 0;
++   list_for_each_entry (struct npt_ring, ring, &ctx->rings, head) {
++      if (!npt_ring_checkpoint_state(ring, output, &states[index++]))
++         goto release;
++   }
++   request->ring_count = count;
++   ok = true;
++   goto done;
++
++release:
++   npt_checkpoint_release_rings(ctx);
++done:
++   npt_context_unpin_resource(ctx, output);
++   return ok;
++}
++
+ bool
+ npt_ring_restore_drained(
+    struct npt_context *ctx, const struct virgl_renderer_neptune_ring_state *state)
+ {
+    if (state->version != VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION ||
+-       ctx->cs_fatal_error || state->priority_valid > 1 ||
++       ctx->checkpoint_rings_held || ctx->cs_fatal_error || state->priority_valid > 1 ||
+        npt_ring_find_by_id(ctx, state->ring_id))
+       return false;
+ 
+@@ -1058,6 +1268,10 @@
+    if (!ring)
+       return false;
+ 
++   if (!npt_checkpoint_restore_reply(ctx, &ring->encoder, &state->reply)) {
++      npt_ring_destroy(ring);
++      return false;
++   }
+    ring->virtqueue_seqno = state->virtqueue_seqno;
+    return npt_ring_publish(ctx, ring, state->ring_id, state->monitor_report_period_us,
+                            state->priority_valid, state->priority);
+--- a/src/neptune/npt_ring.h
++++ b/src/neptune/npt_ring.h
+@@ -129,6 +129,10 @@
+    mtx_t watch_mutex;
+    struct list_head watch;
+    atomic_bool watch_pending;
++
++   /* Park between commands for a host checkpoint. parked is guarded by mutex. */
++   atomic_bool checkpoint_requested;
++   bool checkpoint_parked;
+ };
+ 
+ /* One ring's share of a deferred release: settled once the ring's head
+@@ -204,6 +208,13 @@
+ /* Per-command helpers for multi-step lifecycle ops.  Each takes
+  * already-decoded args and returns true on success; false on failure
+  * with the reason logged. */
++
++struct virgl_renderer_neptune_ring_checkpoint;
++
++bool
++npt_checkpoint_rings(struct npt_context *ctx,
++                     enum virgl_renderer_neptune_checkpoint_action action,
++                     struct virgl_renderer_neptune_ring_checkpoint *request);
+ 
+ struct virgl_renderer_neptune_ring_state;
+ 
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -297,6 +297,9 @@
+                            uint64_t fence_id)
+ {
+    struct proxy_context *ctx = (struct proxy_context *)base;
++   if (ctx->neptune_checkpoint_held)
++      return -EBUSY;
++
+    const uint64_t old_busy_mask = ctx->timeline_busy_mask;
+ 
+    if (ring_idx >= PROXY_CONTEXT_TIMELINE_COUNT)
+@@ -379,6 +382,9 @@
+    if (!size)
+       return 0;
+ 
++   if (ctx->neptune_checkpoint_held)
++      return -EBUSY;
++
+    if (!perp_live_before_commands(ctx->base.ctx_id)) return -1;
+ 
+    struct render_context_op_submit_cmd_request req = {
+@@ -438,6 +444,46 @@
+       return -EIO;
+    if (!reply.status)
+       *texture = reply.texture;
++   return reply.status;
++}
++
++int
++proxy_context_checkpoint_neptune_rings(
++   struct virgl_context *base, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request)
++{
++   struct proxy_context *ctx = (struct proxy_context *)base;
++
++   if (action == VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE) {
++      if (ctx->neptune_checkpoint_held)
++         return -EBUSY;
++
++      /* An empty retirement list also rules out queued out-of-band fence
++       * packets. The caller has stopped all new submissions to this context. */
++      const bool async = proxy_renderer.flags & VIRGL_RENDERER_ASYNC_FENCE_CB;
++      if (async)
++         mtx_lock(&ctx->timeline_mutex);
++      const bool pending = ctx->timeline_busy_mask != 0;
++      if (async)
++         mtx_unlock(&ctx->timeline_mutex);
++      if (pending)
++         return -EBUSY;
++   }
++
++   const struct render_context_op_checkpoint_neptune_rings_request req = {
++      .header.op = RENDER_CONTEXT_OP_CHECKPOINT_NEPTUNE_RINGS,
++      .action = action,
++      .checkpoint = *request,
++   };
++   struct render_context_op_checkpoint_neptune_rings_reply reply;
++   if (!proxy_socket_send_request(&ctx->socket, &req, sizeof(req)) ||
++       !proxy_socket_receive_reply(&ctx->socket, &reply, sizeof(reply)))
++      return -EIO;
++   if (!reply.status) {
++      if (action != VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL)
++         ctx->neptune_checkpoint_held = action == VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE;
++      *request = reply.checkpoint;
++   }
+    return reply.status;
+ }
+ 
+--- a/src/proxy/proxy_context.h
++++ b/src/proxy/proxy_context.h
+@@ -75,6 +75,8 @@
+       bool created;
+       bool stop;
+    } sync_thread;
++
++   bool neptune_checkpoint_held;
+ };
+ 
+ #endif /* PROXY_CONTEXT_H */
+--- a/src/proxy/proxy_renderer.h
++++ b/src/proxy/proxy_renderer.h
+@@ -14,6 +14,7 @@
+ struct iovec;
+ struct virgl_context;
+ struct virgl_renderer_neptune_texture_state;
++#include "virglrenderer.h"
+ struct virgl_renderer_neptune_ring_state;
+ 
+ struct proxy_renderer_cbs {
+@@ -47,6 +48,11 @@
+ int
+ proxy_context_transfer_neptune_texture(
+    struct virgl_context *base, bool restore, struct virgl_renderer_neptune_texture_state *texture);
++
++int
++proxy_context_checkpoint_neptune_rings(
++   struct virgl_context *base, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request);
+ 
+ #else /* ENABLE_RENDER_SERVER */
+ 
+--- a/src/virgl_context.c
++++ b/src/virgl_context.c
+@@ -58,6 +58,28 @@
+ #else
+    (void)ctx_id;
+    (void)ring;
++   return -ENOTSUP;
++#endif
++}
++
++int virgl_renderer_neptune_checkpoint_rings(
++   uint32_t ctx_id, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request)
++{
++#ifdef ENABLE_RENDER_SERVER
++   if (!virgl_context_table || !request ||
++       request->version != VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION)
++      return -EINVAL;
++
++   struct virgl_context *ctx = virgl_context_lookup(ctx_id);
++   if (!ctx || ctx->capset_id != VIRTGPU_DRM_CAPSET_NEPTUNE)
++      return -EINVAL;
++
++   return proxy_context_checkpoint_neptune_rings(ctx, action, request);
++#else
++   (void)ctx_id;
++   (void)action;
++   (void)request;
+    return -ENOTSUP;
+ #endif
+ }
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -290,7 +290,14 @@
+ VIRGL_EXPORT int virgl_renderer_context_create(uint32_t handle, uint32_t nlen, const char *name);
+ VIRGL_EXPORT void virgl_renderer_context_destroy(uint32_t handle);
+ 
+-#define VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION 1u
++#define VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION 2u
++
++struct virgl_renderer_neptune_reply_stream_state {
++   uint32_t resource_id;
++   uint32_t offset;
++   uint32_t size;
++   uint32_t position;
++};
+ 
+ /* Host checkpoint data for a drained Neptune ring. Restore after recreating
+  * its blob and other renderer state with the guest CPUs still stopped. The
+@@ -312,10 +319,33 @@
+    uint32_t monitor_report_period_us;
+    uint32_t priority_valid;
+    int32_t priority;
++   struct virgl_renderer_neptune_reply_stream_state reply;
+ };
+ 
+ VIRGL_EXPORT int
+ virgl_renderer_neptune_restore_drained_ring(
+    uint32_t ctx_id, const struct virgl_renderer_neptune_ring_state *ring);
++
++enum virgl_renderer_neptune_checkpoint_action {
++   VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESUME,
++   VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE,
++   VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL,
++};
++
++/* CAPTURE parks drained rings and writes their records into a dedicated SHM
++ * blob, returning the control stream separately. The host has already stopped
++ * device submissions. Use RESUME to cancel in place or RESTORE_CONTROL in the
++ * destination after recreating resources and before reattaching rings. */
++struct virgl_renderer_neptune_ring_checkpoint {
++   uint32_t version; /* VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION */
++   uint32_t state_resource_id;
++   uint32_t ring_count; /* returned by the worker */
++   struct virgl_renderer_neptune_reply_stream_state control_reply;
++};
++
++VIRGL_EXPORT int
++virgl_renderer_neptune_checkpoint_rings(
++   uint32_t ctx_id, enum virgl_renderer_neptune_checkpoint_action action,
++   struct virgl_renderer_neptune_ring_checkpoint *request);
+ 
+ #define VIRGL_RENDERER_NEPTUNE_TEXTURE_STATE_VERSION 1u

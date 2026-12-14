@@ -11,8 +11,11 @@ enum {
    context_id = 81, resource_id = 3, ring_id = 11, blob_bytes = 4096,
    head_offset = 0, tail_offset = 4, status_offset = 8, extra_offset = 16,
    buffer_offset = 64, buffer_bytes = 1024, virtqueue_seqno = 93,
+   checkpoint_seqno = virtqueue_seqno + 1,
    device_id = 31, immediate_id = 33, texture_id = 37, transfer_id = 5,
    tex_width = 4, tex_height = 3, texel_count = tex_width * tex_height,
+   checkpoint_id = 7, reply_offset = 2048, reply_size = 512, control_offset = 3072,
+   desc_reply_size = sizeof(struct npt_reply_header) + sizeof(uint64_t) + 11 * sizeof(uint32_t),
 };
 
 #define RING_CMD(cmd) NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_RING, NPT_TRANSPORT_RING_ ## cmd)
@@ -76,19 +79,13 @@ expect_refusal(const struct virgl_renderer_neptune_ring_state *state)
 }
 
 static void
-restore_ring(uint8_t *bytes, uint32_t saved_head)
+restore_ring(uint8_t *bytes, struct virgl_renderer_neptune_ring_state state)
 {
    atomic_uint *tail = (atomic_uint *)(bytes + tail_offset);
    atomic_uint *status = (atomic_uint *)(bytes + status_offset);
+   const uint32_t saved_head = state.head;
    const uint32_t saved_status = atomic_load(status);
-   struct virgl_renderer_neptune_ring_state state = {
-      .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION,
-      .resource_id = resource_id, .ring_id = ring_id, .idle_timeout = 1000,
-      .virtqueue_seqno = virtqueue_seqno, .head = saved_head + 8,
-      .head_offset = head_offset, .tail_offset = tail_offset, .status_offset = status_offset,
-      .buffer_offset = buffer_offset, .buffer_size = buffer_bytes,
-      .extra_offset = extra_offset, .extra_size = 8,
-   };
+   state.head += 8;
 
    expect_refusal(&state);
    state.head = saved_head;
@@ -107,6 +104,8 @@ restore_ring(uint8_t *bytes, uint32_t saved_head)
 
 struct checkpoint {
    struct virgl_renderer_neptune_texture_state texture;
+   struct virgl_renderer_neptune_ring_state ring_state;
+   struct virgl_renderer_neptune_reply_stream_state control_reply;
    uint32_t texels[texel_count];
    uint8_t ring[blob_bytes];
 };
@@ -224,6 +223,69 @@ allocate_blob(uint32_t id)
    return memory;
 }
 
+static void
+notify_ring(void)
+{
+   struct npt_cmd_notify_ring notify = {
+      .header = { .cmd_type = RING_CMD(NOTIFY), .cmd_size = sizeof(notify) },
+      .ring_id = ring_id,
+   };
+   submit(&notify, sizeof(notify));
+}
+
+static uint32_t
+enqueue(uint8_t *bytes, uint32_t tail, const void *packet, size_t size)
+{
+   if (tail + size > buffer_bytes)
+      exit(1);
+   memcpy(bytes + buffer_offset + tail, packet, size);
+   return tail + size;
+}
+
+static struct npt_command_header
+texture_description(void)
+{
+   const struct npt_command_header command = {
+      .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Texture2D,
+                              NPT_METHOD_ID3D11Texture2D_GetDesc),
+      .cmd_flags = NPT_CMD_FLAG_REPLY, .object_id = texture_id, .cmd_size = sizeof(command),
+   };
+   return command;
+}
+
+static void
+expect_description(const uint8_t *bytes, uint32_t position)
+{
+   uint32_t description[6];
+   memcpy(description, bytes + position, sizeof(description));
+   const struct npt_command_header command = texture_description();
+   if (description[0] != command.cmd_type ||
+       description[1] || description[2] != 1 || description[3] ||
+       description[4] != tex_width || description[5] != tex_height)
+      exit(10);
+}
+
+static struct virgl_renderer_neptune_ring_state
+freeze_rings(const void *metadata, struct virgl_renderer_neptune_reply_stream_state *control)
+{
+   struct virgl_renderer_neptune_ring_checkpoint checkpoint = {
+      .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION, .state_resource_id = checkpoint_id,
+   };
+   check(virgl_renderer_neptune_checkpoint_rings(
+            context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE, &checkpoint), "park rings");
+   if (checkpoint.ring_count != 1)
+      exit(11);
+
+   *control = checkpoint.control_reply;
+   struct virgl_renderer_neptune_ring_state state;
+   memcpy(&state, metadata, sizeof(state));
+   if (state.ring_id != ring_id || state.resource_id != resource_id ||
+       state.buffer_offset != buffer_offset || state.virtqueue_seqno != checkpoint_seqno ||
+       state.reply.resource_id != resource_id || state.reply.offset != reply_offset)
+      exit(12);
+   return state;
+}
+
 int main(int argc, char **argv)
 {
    if (argc != 3)
@@ -240,6 +302,9 @@ int main(int argc, char **argv)
 
    uint8_t *bytes = allocate_blob(resource_id);
    void *transfer = allocate_blob(transfer_id);
+   const void *metadata = allocate_blob(checkpoint_id);
+   atomic_uint *head = (atomic_uint *)(bytes + head_offset);
+   atomic_uint *tail = (atomic_uint *)(bytes + tail_offset);
    struct checkpoint state = {
       .texture = {
          .version = VIRGL_RENDERER_NEPTUNE_TEXTURE_STATE_VERSION,
@@ -248,13 +313,100 @@ int main(int argc, char **argv)
    };
    create_device(save);
    const struct texture_update initial = texture_update(false);
+   const struct texture_update resumed = texture_update(true);
+   struct npt_cmd_wait_virtqueue_seqno wait = {
+      .header = { .cmd_type = RING_CMD(WAIT_VQ_SEQNO), .cmd_size = sizeof(wait) },
+      .ring_id = ring_id, .seqno = virtqueue_seqno,
+   };
+   const struct npt_command_header get_desc = texture_description();
+   uint32_t end, initial_head;
    if (save) {
       struct texture_update update = initial;
       submit(&update, sizeof(update));
+      struct npt_cmd_set_reply_stream control_stream = {
+         .header = {
+            .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                               NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+            .cmd_size = sizeof(control_stream),
+         },
+         .res_id = resource_id, .offset = control_offset, .size = reply_size,
+      };
+      submit(&control_stream, sizeof(control_stream));
+      struct npt_command_header get_control_desc = texture_description();
+      submit(&get_control_desc, sizeof(get_control_desc));
+      create_ring();
+      struct npt_cmd_set_reply_stream stream = {
+         .header = {
+            .cmd_type = NPT_TRANSPORT_CMD_TYPE(NPT_TRANSPORT_SUBGROUP_CORE,
+                                               NPT_TRANSPORT_CORE_SET_REPLY_STREAM),
+            .cmd_size = sizeof(stream),
+         },
+         .res_id = resource_id, .offset = reply_offset, .size = reply_size,
+      };
+      end = enqueue(bytes, 0, &wait, sizeof(wait));
+      end = enqueue(bytes, end, &stream, sizeof(stream));
+      end = enqueue(bytes, end, &get_desc, sizeof(get_desc));
+      atomic_store(tail, end);
+      notify_ring();
+      expect_head(head, end);
+      expect_description(bytes, reply_offset);
+
+      /* Exercise the in-place recovery used when a higher layer cannot save. */
+      struct virgl_renderer_neptune_ring_checkpoint thaw = {
+         .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION, .state_resource_id = resource_id,
+      };
+      if (virgl_renderer_neptune_checkpoint_rings(context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE, &thaw) == 0)
+         return 13;
+      /* A command waiting on a future virtqueue sequence cannot be parked.
+       * The host must refuse the checkpoint and leave the worker usable. */
+      wait.seqno = checkpoint_seqno;
+      end = enqueue(bytes, end, &wait, sizeof(wait));
+      atomic_store(tail, end);
+      notify_ring();
+      struct virgl_renderer_neptune_ring_checkpoint blocked = {
+         .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION, .state_resource_id = checkpoint_id,
+      };
+      if (virgl_renderer_neptune_checkpoint_rings(
+             context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_CAPTURE, &blocked) == 0)
+         return 20;
+      struct npt_cmd_submit_virtqueue_seqno signal = {
+         .header = { .cmd_type = RING_CMD(SUBMIT_VQ_SEQNO), .cmd_size = sizeof(signal) },
+         .ring_id = ring_id, .seqno = checkpoint_seqno,
+      };
+      submit(&signal, sizeof(signal));
+      expect_head(head, end);
+      puts("save: undrained ring refused; original worker continued");
+      const struct virgl_renderer_neptune_ring_state first = freeze_rings(metadata, &state.control_reply);
+      if (first.head != end || first.reply.position != desc_reply_size)
+         return 14;
+      struct npt_cmd_notify_ring rejected = {
+         .header = { .cmd_type = RING_CMD(NOTIFY), .cmd_size = sizeof(rejected) },
+         .ring_id = ring_id,
+      };
+      if (!virgl_renderer_submit_cmd(&rejected, context_id, sizeof(rejected) / 4))
+         return 15;
+      check(virgl_renderer_neptune_checkpoint_rings(context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESUME, &thaw), "thaw after cancel");
+      end = enqueue(bytes, end, &get_desc, sizeof(get_desc));
+      atomic_store(tail, end);
+      notify_ring();
+      expect_head(head, end);
+      expect_description(bytes, reply_offset + desc_reply_size);
+
+      state.ring_state = freeze_rings(metadata, &state.control_reply);
+      if (state.ring_state.head != end || state.ring_state.reply.position != 2 * desc_reply_size ||
+          state.control_reply.resource_id != resource_id || state.control_reply.offset != control_offset ||
+          state.control_reply.position != desc_reply_size)
+         return 16;
+      expect_description(bytes, control_offset);
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
-            "capture original texture");
+            "capture original texture with its ring parked");
       expect_pixels(transfer, initial.texels);
       memcpy(state.texels, transfer, sizeof(state.texels));
+      memcpy(state.ring, bytes, sizeof(state.ring));
+      FILE *file = fopen(argv[2], "wbx");
+      if (!file || fwrite(&state, sizeof(state), 1, file) != 1 || fclose(file))
+         return 5;
+      initial_head = 0;
    } else {
       FILE *file = fopen(argv[2], "rb");
       if (!file || fread(&state, sizeof(state), 1, file) != 1 || fclose(file))
@@ -270,66 +422,58 @@ int main(int argc, char **argv)
             "restore D3D11 texture");
       if (virgl_renderer_neptune_transfer_texture(context_id, true, &state.texture) == 0)
          return 8;
+
       memset(transfer, 0, sizeof(state.texels));
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
             "read restored texture");
       expect_pixels(transfer, initial.texels);
+
+      initial_head = state.ring_state.head;
+      if (initial_head >= buffer_bytes || state.ring_state.reply.position != 2 * desc_reply_size)
+         return 17;
       memcpy(bytes, state.ring, sizeof(state.ring));
-   }
-
-   atomic_uint *head = (atomic_uint *)(bytes + head_offset);
-   atomic_uint *tail = (atomic_uint *)(bytes + tail_offset);
-   const uint32_t initial_head = atomic_load(head);
-   struct npt_cmd_wait_virtqueue_seqno wait = {
-      .header = { .cmd_type = RING_CMD(WAIT_VQ_SEQNO), .cmd_size = sizeof(wait) },
-      .ring_id = ring_id, .seqno = virtqueue_seqno,
-   };
-   if (initial_head != (save ? 0 : sizeof(wait)) || atomic_load(tail) != initial_head)
-      return 1;
-   if (save)
-      create_ring();
-   else
-      restore_ring(bytes, initial_head);
-
-   if (virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture) == 0)
-      return 9;
-
-   memcpy(bytes + buffer_offset + initial_head, &wait, sizeof(wait));
-   uint32_t end = initial_head + sizeof(wait);
-   const struct texture_update resumed = texture_update(true);
-   if (!save) {
-      memcpy(bytes + buffer_offset + end, &resumed, sizeof(resumed));
-      end += sizeof(resumed);
-   }
-   atomic_store(tail, end);
-   struct npt_cmd_notify_ring notify = {
-      .header = { .cmd_type = RING_CMD(NOTIFY), .cmd_size = sizeof(notify) },
-      .ring_id = ring_id,
-   };
-   submit(&notify, sizeof(notify));
-   expect_head(head, end);
-
-   if (save) {
-      memcpy(state.ring, bytes, sizeof(state.ring));
-      FILE *file = fopen(argv[2], "wbx");
-      if (!file || fwrite(&state, sizeof(state), 1, file) != 1 || fclose(file))
-         return 5;
-   } else {
-      struct npt_cmd_destroy_ring destroy = {
-         .header = { .cmd_type = RING_CMD(DESTROY), .cmd_size = sizeof(destroy) },
-         .ring_id = ring_id,
+      struct virgl_renderer_neptune_ring_checkpoint control = {
+         .version = VIRGL_RENDERER_NEPTUNE_RING_STATE_VERSION, .control_reply = state.control_reply,
       };
-      submit(&destroy, sizeof(destroy));
+      control.control_reply.position = control.control_reply.size + 1;
+      if (virgl_renderer_neptune_checkpoint_rings(
+             context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL, &control) == 0)
+         return 19;
+      control.control_reply = state.control_reply;
+      check(virgl_renderer_neptune_checkpoint_rings(
+               context_id, VIRGL_RENDERER_NEPTUNE_CHECKPOINT_RESTORE_CONTROL, &control),
+            "restore control reply stream");
+      struct npt_command_header get_control_desc = texture_description();
+      submit(&get_control_desc, sizeof(get_control_desc));
+      restore_ring(bytes, state.ring_state);
+      expect_description(bytes, control_offset + desc_reply_size);
+      if (virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture) == 0)
+         return 9;
+
+      wait.seqno = checkpoint_seqno;
+      end = enqueue(bytes, initial_head, &wait, sizeof(wait));
+      end = enqueue(bytes, end, &resumed, sizeof(resumed));
+      end = enqueue(bytes, end, &get_desc, sizeof(get_desc));
+      atomic_store(tail, end);
+      notify_ring();
+      expect_head(head, end);
+      const struct virgl_renderer_neptune_ring_state after = freeze_rings(metadata, &state.control_reply);
+      if (after.head != end || after.reply.position != 3 * desc_reply_size ||
+          state.control_reply.position != 2 * desc_reply_size)
+         return 18;
+      expect_description(bytes, reply_offset + 2 * desc_reply_size);
       check(virgl_renderer_neptune_transfer_texture(context_id, false, &state.texture),
-            "read texture after resumed ring update");
+            "read D3D11 texture after resumed ring update");
       expect_pixels(transfer, resumed.texels);
    }
-   printf("%s: ring %u -> %u, D3D11 texture id %u contents verified\n",
+   printf("%s: ring %u -> %u; reply cursor and D3D11 texture id %u verified\n",
           argv[1], initial_head, end, texture_id);
 
+   virgl_renderer_resource_unmap(checkpoint_id);
    virgl_renderer_resource_unmap(transfer_id);
    virgl_renderer_resource_unmap(resource_id);
    virgl_renderer_context_destroy(context_id);
+   virgl_renderer_resource_unref(checkpoint_id);
    virgl_renderer_resource_unref(transfer_id);
    virgl_renderer_resource_unref(resource_id);
    virgl_renderer_cleanup(&cookie);
