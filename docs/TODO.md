@@ -529,6 +529,8 @@ Conservare dimensione percepita 1:1, controlli Windows sulle finestre principali
 
 ## TODO-003 — Gli stessi file Mac anche in Windows
 
+**14 dicembre — finestra PowerShell durante la preparazione SMB.** Diagnosi circoscritta a screenshot, log e ricetta della main. Prossimo riscontro utile durante una riproduzione, identificare il processo del task e confermare la riconnessione delle cartelle senza una finestra in primo piano ad avvio e ripresa. Criterio ancora aperto. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
+
 **2 dicembre — FS-005, attesa del backend.** Primo avvio .112 e .113 respinto per attesa delle cartelle, ripresa riuscita dopo che il servizio ha iniziato ad ascoltare. Correzione del timeout ancora aperta. Criterio: primo avvio dopo rebuild fino al desktop e cartelle raggiungibili senza rilancio manuale del comando. [Evidenze](VERIFICATION.md#2-dicembre--pausa-e-ripresa-nella-vm-principale)
 
 **2 dicembre — seguito FS-005:** timeout anche dopo l'installazione .114. La main è tornata collegata al rilancio. [Evidenze](VERIFICATION.md#2-dicembre--prova-di-ibernazione-su-disco)

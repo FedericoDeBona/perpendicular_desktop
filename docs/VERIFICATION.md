@@ -1,5 +1,9 @@
 # Diario delle verifiche
 
+## 14 dicembre — Finestra PowerShell durante la riconnessione delle cartelle
+
+Screenshot della main alle 17:04:26 con console Windows PowerShell amministratore sul documento di prova ripreso. Alle 17:04:32 il log della main ha registrato il rifiuto JSON di Download, Immagini, Musica e Video durante la preparazione delle cartelle. I due script per registrare ed eseguire il task coincidono byte per byte con quelli della canonica. Il task usa la sessione interattiva con privilegi elevati e invoca PowerShell direttamente. Il frontend lo avvia al collegamento del servizio Windows, sia a un nuovo avvio sia alla ripresa. La VM era già sospesa al momento dell’analisi, quindi comando e PID della finestra non osservati separatamente.
+
 ## 14 dicembre — Texture con export rilasciato
 
 - **Main v21, ciclo dal menu superato.** Installata la canonica firmata e confrontati byte per byte QEMU, server e libreria effettivi. Windows con Secure Boot, CD vuoto e video nativo attivo. Nel contesto DWM 7 sono state catturate le due texture 5072 e 5058 dopo il rilascio dei rispettivi export, insieme a un grafo di 710 oggetti e 121.273.604 byte. Il primo salvataggio ha confermato 4.086.362.811 byte in 2,54 s dal menu, con frontend, QEMU, TPM e worker terminati. Alla riapertura QMP ha confermato completed e i processi host erano nuovi. Gli stessi PID e istanti di creazione in Windows sono stati verificati. Blocco note ha conservato il testo non salvato e accettato un’aggiunta. Direct3D è passato da blu a verde con video nativo attivo.
