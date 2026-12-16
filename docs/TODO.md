@@ -845,6 +845,8 @@ Prossimo passo: quando si affronta il singolo difetto, conservare un caso reale 
 
 ### TODO-009 — Arresto, riavvio e recupero
 
+**16 dicembre — SYS-002 e TODO-025, recupero locale verificato nella main.** Dopo esaurimento dello spazio host, archiviata la sessione vuota e recuperato il disco corrente. Avvio, volume C: e I/O verificati. Nessun test nel clone né nuova distribuzione. Prevenzione DA FARE. Prossimo passo, intercettare lo spazio insufficiente e distinguere un salvataggio vuoto da una sessione valida. Criterio di completamento, recupero esplicito senza perdita di uno stato valido né secondo avvio della stessa VM. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
+
 **2 dicembre — SYS-008, recupero locale completato nella main .111, correzione DA FARE.** Un PID QEMU rimasto su disco è stato riutilizzato da macOS dopo il riavvio e ha bloccato «Avvia Windows». Il riferimento è stato archiviato. Prossimo passo: identificare l'istanza del processo osservato e verificare sia il recupero con PID obsoleto sia il rifiuto di un secondo avvio con QEMU vivo e controllo indisponibile. Distribuzione della correzione e prova nel clone non eseguite. [Evidenze](VERIFICATION.md#2-dicembre--avvio-bloccato-da-un-pid-riutilizzato)
 
 **1 dicembre — avvio intermittente lento segnalato di nuovo dall’utente.** Windows può richiedere circa cinque minuti e l’utente ha interrotto uno degli avvii. Il caso del 24 novembre resta il riferimento misurato. L’obiettivo Desktop-only ha raccolto tempi intermedi senza modificare hardware, RAM o servizi di avvio. Il prossimo campione lento deve distinguere preparazione dei servizi Mac, avvio Windows e disponibilità del desktop. [Evidenze](VERIFICATION.md#1-dicembre--perpendicular-solo-desktop-windows).

@@ -385,6 +385,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### FS-004 — Collegamento directory a un volume non più presente
 
+- **16 dicembre, dopo il recupero SYS-002.** Confermati gli stessi quattro errori JSON del task. Scrivania, Documenti e Download accessibili da Windows anche con l’avviso. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
+
 - **14 dicembre — console nascosta nella main.** Il task delle cartelle usa un avviatore ARM64 senza console e una sola istanza PowerShell. Verificati il cambio di visibilità sul task e il suo avvio automatico dopo ripresa e nuovo boot. FS-004 resta aperto per i quattro registri JSON rifiutati. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
 
 - **14 dicembre, main .114.** L’utente segnala una finestra PowerShell amministratore sia dopo un avvio sia dopo una ripresa. Lo screenshot delle 17:04:26 coincide con la preparazione SMB terminata alle 17:04:32 con lo stesso errore JSON su quattro cartelle. Il task delle cartelle avvia PowerShell nella sessione interattiva elevata senza nascondere la finestra. Attribuzione basata su log e sorgenti canonici, PID dello screenshot non acquisito. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
@@ -603,6 +605,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### GFX-006 — Risoluzione e DPI errati dopo installazione a caldo
 
+- **16 dicembre, avvio dopo SYS-002.** Primo adattamento fallito a 4K e 350%. Recuperata la risoluzione di 2940×1782 al 200% passando a tutto schermo e tornando in finestra nella stessa sessione. Causa del mancato adattamento iniziale da verificare. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
+
 - **26 novembre, latenza di avvio del Desktop:** nella main .104, con la finestra salvata, il nuovo avvio ha prodotto direttamente il primo frame Windows 2940×1782 al raster richiesto. Il recupero automatico dalla modalità 4K è verificato in una prova a Windows avviato. La negoziazione ordinaria resta disponibile per le configurazioni in cui Windows non espone il raster iniziale. [Diario](VERIFICATION.md#26-novembre--risoluzione-del-desktop-prima-dellavvio-di-windows)
 
 - **26 novembre, desktop iniziale e scala:** correzione .100 verificata nell'app principale per l'avvio senza resize manuale, il cambio di schermo 2×→1×→2× e il resize a 1×. Desktop proporzionato durante la transizione, raster e DPI confermati da Windows a ogni passaggio. Questo chiude i due casi segnalati della modalità Desktop. Clone non eseguito. [Diario](VERIFICATION.md#26-novembre--risoluzione-iniziale-e-scala-del-desktop)
@@ -687,6 +691,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 - **Evidenze:** [diario del ripristino protezioni](VERIFICATION.md#25-ottobre--resize-con-driver-ufficiale-e-protezioni-ripristinate).
 
 ### SYS-002 — Spazio host esaurito durante le scritture VM
+
+**16 dicembre — recupero locale riuscito, prevenzione aperta.** Lo spazio esaurito ha interrotto scritture QCOW2 e salvataggio. La cartella con immagine vuota e senza metadati impediva il normale avvio. Dopo copia APFS, recupero dei soli cluster senza riferimento e archiviazione della sessione incompleta, la main .114 ha avviato Windows con C: sano e I/O verificato. Nessuna ripresa dei dati in RAM. Rimane da gestire il caso senza scartare stati validi. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
 
 **16 novembre, preparazioneTIA:** deficitC risolto con disco160GiB/C158,38GiB Healthy, 100.84GiB liberi dopo riavvio e rimozione duplicato. È preparazione locale manuale, non prevenzione prodotto implementata. [Evidenze](VERIFICATION.md#16-novembre--disco-160gib-e-supporti-tia-v21-pronti).
 

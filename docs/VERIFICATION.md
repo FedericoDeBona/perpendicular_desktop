@@ -1,5 +1,14 @@
 # Diario delle verifiche
 
+<a id="recupero-disco-16-dicembre"></a>
+## 16 dicembre — Recupero della VM principale dopo esaurimento dello spazio Mac
+
+- **Blocco osservato.** Launcher spento con errore di mancata corrispondenza della sessione. QEMU e TPM assenti, disco senza file aperti. In `SavedState` il solo `windows.state` creato alle 09:02:34 era vuoto e mancava `state.json`. Il log contiene 69.682 errori AIO per spazio esaurito, due fallimenti di `migration_stop_vm` con errno 28 ed errori di flush delle cache L2 e refcount. Uscita dei renderer alle 09:03:06. Alla verifica il Mac aveva circa 124 GB liberi. Cestino non leggibile da shell. Nessuna prova che la pulizia abbia rimosso un componente necessario.
+- **Implementazione e distribuzione.** La presenza della directory fa tentare la ripresa e `verifyResume` richiede metadati validi. Nessuna modifica al codice o ai binari. Firma della canonica .114 e sei controlli di build superati, compreso Neptune v22. Il runtime effettivo d7f1309e coincide con il bundle per 452 file e 116 link. Dopo l'avvio, servizio Windows attivo e SHA-256 corrispondenti per il servizio e i sei componenti delle cartelle.
+- **Recupero locale offline.** Conservata una copia APFS nello stesso volume in `Rollback/pre-recovery-20261216-0902` con disco, EFI, TPM, configurazione, log e salvataggio incompleto. Nessun avvio della copia. QCOW2 autonomo da 160 GiB, controllo iniziale exit 3 per 10.684 cluster allocati senza riferimento. Solo `qemu-img check -r leaks`, poi controllo senza errori, 1.388.919 cluster allocati e output di `qemu-img map` identico prima e dopo. Archiviata la directory incompleta. Nessun ripristino dal punto di novembre.
+- **App principale.** Avvio ordinario dal launcher. Windows segnala arresto anomalo (41 e 6008) e volume C: sano (NTFS 98, DirtyBitSet falso, Healthy/OK, 86.024.273.920 byte liberi). Due richieste iniziali rifiutate per comando in corso. Il primo filtro Wininit ha restituito parametro errato. Lettura eventi ripetuta per ID. Explorer e DWM attivi, scrittura, rilettura e rimozione di un file temporaneo riuscite. Nessun nuovo errore AIO o di flush nel campione. Nessuna verifica esaustiva dei file utente. La sessione in RAM non è recuperabile dal file vuoto.
+- **Desktop e cartelle.** Primo adattamento fallito a 3840×2160 e 350%. I tentativi di trascinamento non hanno cambiato geometria. Dopo tutto schermo e ritorno in finestra dal menu, flusso nativo 2940×1782 e 192 DPI confermati anche dentro Windows. FS-004 ancora presente alle 14:57:32 con risposta corrispondente alla richiesta e quattro errori JSON su Download, Immagini, Musica e Video. Verificati destinazioni SMB, accesso diretto ed enumerazione dai percorsi personali per Scrivania, Documenti e Download. Windows lasciato acceso.
+
 <a id="registrazioni-eventi-direct3d"></a>
 ## 14 dicembre — Registrazioni di eventi Direct3D nel checkpoint
 
