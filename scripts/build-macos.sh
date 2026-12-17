@@ -18,6 +18,7 @@ if [[ "${SKIP_RUNTIME:-0}" != 1 ]]; then
     python3 scripts/neptune-checkpoint-runtime.py --app "$runtime_app"
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Guest"
+cp macos/Resources/refresh-hidden-start.ps1 "$app/Contents/Resources/"
 cp macos/Info.plist "$app/Contents/Info.plist"
 for language in en it; do
     catalog="macos/Resources/$language.lproj"

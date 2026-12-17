@@ -325,3 +325,7 @@
 "Uscire da Perpendicular?" = "Uscire da Perpendicular?";
 "Salva lo stato per ritrovare le app e i documenti aperti alla riapertura." = "Salva lo stato per ritrovare le app e i documenti aperti alla riapertura.";
 "Forzando lo spegnimento puoi perdere le modifiche non salvate." = "Forzando lo spegnimento puoi perdere le modifiche non salvate.";
+"La grafica 3D non ha completato la pausa. Windows è ancora in esecuzione. Attendi che le app 3D siano inattive e riprova." = "La grafica 3D non ha completato la pausa. Windows è ancora in esecuzione. Attendi che le app 3D siano inattive e riprova.";
+"Impossibile verificare lo spazio libero sul Mac." = "Impossibile verificare lo spazio libero sul Mac.";
+"Spazio insufficiente sul Mac. Per salvare la sessione servono circa %@ liberi. Windows è ancora in esecuzione." = "Spazio insufficiente sul Mac. Per salvare la sessione servono circa %@ liberi. Windows è ancora in esecuzione.";
+"Una risorsa grafica 3D non può essere salvata. Windows è ancora in esecuzione. Salva il lavoro nelle app che usano il 3D e chiudile prima di riprovare." = "Una risorsa grafica 3D non può essere salvata. Windows è ancora in esecuzione. Salva il lavoro nelle app che usano il 3D e chiudile prima di riprovare.";

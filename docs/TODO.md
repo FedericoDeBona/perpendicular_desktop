@@ -845,6 +845,8 @@ Prossimo passo: quando si affronta il singolo difetto, conservare un caso reale 
 
 ### TODO-009 — Arresto, riavvio e recupero
 
+**17 dicembre — SYS-002, IN CORSO.** Controllo spazio distribuito e verificato in isolamento prima della pausa. Main verificata con spazio sufficiente, nessuna prova di esaurimento reale. Prossimo passo, riconoscere e archiviare esplicitamente le sessioni vuote senza invalidare un’immagine valida né avviare due volte la VM. [Evidenze](VERIFICATION.md#recupero-stato-116)
+
 **16 dicembre — SYS-002 e TODO-025, recupero locale verificato nella main.** Dopo esaurimento dello spazio host, archiviata la sessione vuota e recuperato il disco corrente. Avvio, volume C: e I/O verificati. Nessun test nel clone né nuova distribuzione. Prevenzione DA FARE. Prossimo passo, intercettare lo spazio insufficiente e distinguere un salvataggio vuoto da una sessione valida. Criterio di completamento, recupero esplicito senza perdita di uno stato valido né secondo avvio della stessa VM. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
 
 **2 dicembre — SYS-008, recupero locale completato nella main .111, correzione DA FARE.** Un PID QEMU rimasto su disco è stato riutilizzato da macOS dopo il riavvio e ha bloccato «Avvia Windows». Il riferimento è stato archiviato. Prossimo passo: identificare l'istanza del processo osservato e verificare sia il recupero con PID obsoleto sia il rifiuto di un secondo avvio con QEMU vivo e controllo indisponibile. Distribuzione della correzione e prova nel clone non eseguite. [Evidenze](VERIFICATION.md#2-dicembre--avvio-bloccato-da-un-pid-riutilizzato)
@@ -1110,6 +1112,8 @@ Il pacchetto LinkManager11.9 esaminato contiene driver Intel, non caricabili inv
 
 
 ## TODO-025 — Ibernazione e ripresa della VM
+
+**17 dicembre — IN CORSO, .116 installata e ciclo principale riuscito.** Gestiti spazio preliminare, rifiuto delle code con Start nascosto e ripresa fallita con TPM su file. Verifiche isolate dei recuperi e ciclo reale con documento modificabile e nuovo rendering, senza clone. Nessun errore sul ciclo finale, quindi le due ripetizioni automatiche non sono state osservate nella main. **Blocco sul caso Edge** — il renderer v22 omette il tipo 105. La base privata e il build originale non risultano disponibili su questo Mac. Recuperare gli input conformi ai pin, implementare lo stato di `ID3D11Query1` conservando i risultati pendenti, quindi verificare con Edge aperto, documento e nuovo rendering. Restano la verifica del recupero automatico nella main e la prova dopo spegnimento fisico. [Evidenze](VERIFICATION.md#recupero-stato-116)
 
 **17 dicembre — IN CORSO, rifiuto sul contesto 41 nella main.** Verificati log e distribuzione locale. Nessuna nuova implementazione o prova nel clone. Prossimo passo, distinguere nel log la preparazione della memoria temporanea, l’attesa delle code e i controlli sul loro stato. Per chiudere questo caso, verificare sul carico interessato il salvataggio, l’uscita dei processi e la ripresa nella main dello stesso documento modificabile e dell’app 3D con nuovo rendering. [Evidenze](VERIFICATION.md#code-neptune-16-dicembre)
 

@@ -605,6 +605,28 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
         }
     }
 
+    private func refreshHiddenStart() async -> Bool {
+        guard bridge.connected, guestCapabilities["execute"] == true,
+              let url = Bundle.main.url(forResource:"refresh-hidden-start",withExtension:"ps1"),
+              let script = try? String(contentsOf:url, encoding:.utf8),
+              let data = script.data(using:.utf16LittleEndian) else { return false }
+        let args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", data.base64EncodedString()]
+        let values:[String:Any] = [
+            "executable": #"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#,
+            "args": args, "timeoutSeconds": 6
+        ]
+        return await withCheckedContinuation { continuation in
+            bridge.command("execute", values, timeout:.seconds(8)) { response in
+                guard case .success(let reply) = response, let result = reply["value"] as? [String:Any],
+                      result["exitCode"] as? Int == 0, let output = result["stdout"] as? String else {
+                    continuation.resume(returning:false)
+                    return
+                }
+                continuation.resume(returning:output.trimmingCharacters(in:.whitespacesAndNewlines) == "released")
+            }
+        }
+    }
+
     @objc private func saveSessionAndQuit(){
         guard canSaveSession,let machine,let pid=machineState.pid else{dismissQuitSheet();return}
         showQuitSheet().progress(.savingSession)
@@ -615,7 +637,9 @@ final class ApplicationModel:NSObject,NSApplicationDelegate,NSMenuItemValidation
             guard let self else{return}
             await self.memoryController?.stopAndWait()
             do {
-                try await machine.saveSession(expectedPID:pid)
+                try await machine.saveSession(expectedPID:pid) { [weak self] in
+                    await self?.refreshHiddenStart() ?? false
+                }
                 self.finishQuit()
             }catch {
                 self.acceptMachineState(await machine.observedState())

@@ -188,7 +188,7 @@ final class VirtualMachineController {
         }.value
     }
 
-    func saveSession(expectedPID pid:Int32) async throws {
+    func saveSession(expectedPID pid:Int32, prepareRetry:@escaping @Sendable () async -> Bool) async throws {
         guard supportsCheckpoint,await observedState() == .running(pid) else {
             throw MachineSettings.failure(L("Il runtime Windows in esecuzione non supporta il salvataggio della sessione."))
         }
@@ -202,7 +202,7 @@ final class VirtualMachineController {
             throw MachineSettings.failure(L("Riavvia Windows con il runtime che supporta il salvataggio della sessione."))
         }
         let checkpoint=checkpoint
-        try await Task.detached {try await checkpoint.save(pid:pid)}.value
+        try await Task.detached {try await checkpoint.save(pid:pid,prepareRetry:prepareRetry)}.value
         if let companion=tpm,companion.isRunning {
             companion.terminate()
             let deadline=ContinuousClock.now.advanced(by:.seconds(5))
@@ -264,6 +264,10 @@ final class VirtualMachineController {
     }
 
     func start() async throws {
+        try await start(retryLoad: true)
+    }
+
+    private func start(retryLoad: Bool) async throws {
         switch await observedState() {
         case .running:return
         case .unreachable:throw CocoaError(.executableRuntimeMismatch,userInfo:[NSLocalizedDescriptionKey:L("Lo stato della VM non è verificabile. Non avvio una seconda istanza.")])
@@ -279,11 +283,15 @@ final class VirtualMachineController {
         let native=nativeGraphicsEnabled ? try NativeGraphics(root:resources.appendingPathComponent("Native3D")):nil
         let saved=checkpoint
         let resuming=saved.exists
+        let resumeBackup: MachineCheckpoint.ResumeBackup?
         if resuming {
             guard native?.supportsCheckpoint == true else {
                 throw MachineSettings.failure(L("La sessione Windows salvata richiede il runtime con cui è stata creata."))
             }
-            try saved.verifyResume()
+            resumeBackup = try saved.verifyResume()
+        } else {
+            guard retryLoad else { throw MachineSettings.failure(L("Invalid imported Windows TPM state.")) }
+            resumeBackup = nil
         }
         let primary=HostDisplay.primary
         if let native,configuration.dynamicMemory != nil,!native.supportsDynamicMemory {
@@ -396,7 +404,21 @@ final class VirtualMachineController {
             }
             if FileManager.default.fileExists(atPath:controlSocket),case .running(let pid)=await observedState() {
                 if resuming {
-                    try await Task.detached {try await saved.resume(pid:pid)}.value
+                    do {
+                        try await Task.detached {try await saved.resume(pid:pid)}.value
+                    } catch {
+                        guard let resumeBackup, saved.exists, let process=machine,
+                              process.processIdentifier == pid, let companion else { throw error }
+                        let deadline=ContinuousClock.now.advanced(by:.seconds(5))
+                        while (process.isRunning || companion.isRunning), ContinuousClock.now < deadline {
+                            try await Task.sleep(for:.milliseconds(50))
+                        }
+                        guard !process.isRunning, !companion.isRunning,
+                              machine === process, tpm === companion,
+                              await observedState() == .stopped, saved.exists,
+                              try saved.restoreAfterFailedLoad(resumeBackup), retryLoad else { throw error }
+                        try await start(retryLoad: false)
+                    }
                 }
                 return
             }

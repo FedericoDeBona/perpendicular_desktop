@@ -692,6 +692,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### SYS-002 — Spazio host esaurito durante le scritture VM
 
+**17 dicembre — controllo preventivo distribuito nella .116.** Prima di fermare la VM per salvarla l’app confronta lo spazio disponibile con RAM assegnata e margine grafico. Verificato il rifiuto su risposta QMP simulata. Nessuna riserva fisica dello spazio e nessuna gestione automatica di vecchie sessioni incomplete. [Evidenze](VERIFICATION.md#recupero-stato-116)
+
 **16 dicembre — recupero locale riuscito, prevenzione aperta.** Lo spazio esaurito ha interrotto scritture QCOW2 e salvataggio. La cartella con immagine vuota e senza metadati impediva il normale avvio. Dopo copia APFS, recupero dei soli cluster senza riferimento e archiviazione della sessione incompleta, la main .114 ha avviato Windows con C: sano e I/O verificato. Nessuna ripresa dei dati in RAM. Rimane da gestire il caso senza scartare stati validi. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
 
 **16 novembre, preparazioneTIA:** deficitC risolto con disco160GiB/C158,38GiB Healthy, 100.84GiB liberi dopo riavvio e rimozione duplicato. È preparazione locale manuale, non prevenzione prodotto implementata. [Evidenze](VERIFICATION.md#16-novembre--disco-160gib-e-supporti-tia-v21-pronti).
@@ -1224,6 +1226,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
+
+**17 dicembre — recupero parziale nella .116, limite con Edge aperto.** Il contesto di Start tratteneva mappature Direct3D. Dopo un rifiuto delle code, il frontend riprende Windows, chiede la chiusura ordinaria del solo pannello Start già nascosto e riprova una volta. Nuova protezione del TPM su file se il caricamento fallisce prima di avviare le CPU. Ciclo ⌘Q con documento e Direct3D riuscito nella main dopo la chiusura autorizzata di Edge. Il grafo v22 non comprende `ID3D11Query1`, presente nel contesto 67 con Edge aperto. Restano aperti questo caso, la causa del rifiuto intermittente in caricamento del contesto 65 e la qualifica del recupero automatico in condizioni reali. [Evidenze](VERIFICATION.md#recupero-stato-116)
 
 **17 dicembre — rifiuto durante la sospensione delle code grafiche nella main.** Il 16 dicembre verso le 17:55 QEMU ha restituito `could not park context 41: -22` prima della cattura degli oggetti Direct3D. La causa interna resta da identificare. Questo episodio è distinto dallo spazio esaurito al mattino (SYS-002) e dal rifiuto del 14 dicembre sul contesto 193. [Evidenze](VERIFICATION.md#code-neptune-16-dicembre)
 
