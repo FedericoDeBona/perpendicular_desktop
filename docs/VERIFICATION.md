@@ -1,5 +1,14 @@
 # Diario delle verifiche
 
+<a id="code-neptune-16-dicembre"></a>
+## 17 dicembre — Analisi dei log di Salva stato e chiudi nella main
+
+- **Episodio del 16 dicembre.** In `qemu.log`, righe 1356047–1356049, compare una volta `Neptune checkpoint could not park context 41: -22` seguita da due righe identiche `Save of field virtio-gpu/neptune/neptune failed: put failed`. La riga QEMU è priva di orario, tra messaggi delle 17:53:14 e delle 17:55:45. AppKit registra la richiesta di uscita alle 17:55:36 e la chiusura alle 17:55:49. Il renderer del contesto 41, creato alle 14:57:17, registra la distruzione alle 17:55:48.
+- **Frequenza.** Le due righe consecutive sul campo non dimostrano due tentativi distinti. Separati il [guasto per spazio esaurito](#recupero-disco-16-dicembre) della mattina e il [rifiuto sul grafo Direct3D](#registrazioni-eventi-direct3d) del 14 dicembre. Dal nuovo avvio del 17 alle 09:07:50 fino alle 09:10:10 non risultano altri errori di queste classi. Manca un conteggio completo delle richieste utente.
+- **Implementazione condivisa.** In `memory/qemu/neptune-shared-aliases.patch` il messaggio viene da `perp_virgl_park`, prima del completamento del lavoro GPU e della cattura del grafo. Preparazione della memoria temporanea e cattura delle code condividono il percorso di errore. In `graphics/renderer/capture-neptune-rings.patch` più controlli possono fallire senza indicare quale. Nessuna evidenza conclusiva di timeout.
+- **Distribuzione locale.** Firma della canonica 0.2.114 e sei controlli della build superati, incluso Neptune v22. Il runtime attivo d7f1309e coincide con il bundle per 452 file e 116 link. Il socket predefinito del controllo puntava a un’altra installazione. Tramite quello della main, servizio Windows attivo e SHA-256 corrispondenti per servizio, sei componenti delle cartelle, sei DLL OpenGL e DLL Neptune ARM64 e x86 nelle directory registrate. Un errore di sintassi locale nella preparazione del controllo del registro è stato corretto prima dell’esecuzione in Windows.
+- **Perimetro.** Sola osservazione della main, nessun nuovo ciclo di salvataggio, modifica ai binari o prova nel clone. SYS-007 resta aperto.
+
 <a id="recupero-disco-16-dicembre"></a>
 ## 16 dicembre — Recupero della VM principale dopo esaurimento dello spazio Mac
 

@@ -1111,6 +1111,8 @@ Il pacchetto LinkManager11.9 esaminato contiene driver Intel, non caricabili inv
 
 ## TODO-025 — Ibernazione e ripresa della VM
 
+**17 dicembre — IN CORSO, rifiuto sul contesto 41 nella main.** Verificati log e distribuzione locale. Nessuna nuova implementazione o prova nel clone. Prossimo passo, distinguere nel log la preparazione della memoria temporanea, l’attesa delle code e i controlli sul loro stato. Per chiudere questo caso, verificare sul carico interessato il salvataggio, l’uscita dei processi e la ripresa nella main dello stesso documento modificabile e dell’app 3D con nuovo rendering. [Evidenze](VERIFICATION.md#code-neptune-16-dicembre)
+
 **14 dicembre — nuovo rifiuto su evento Direct3D, verifica della main parziale.** Il renderer v22 salva le registrazioni prive di riferimenti attivi e ricrea token e conteggi. Build e prova mirata passate. Ciclo con un documento e Direct3D riuscito nella main. Prossimo passo, riprovare il carico della sessione delle 17:59 e verificare sospensione, ripresa e nuovo rendering nello stesso processo. [Evidenza](VERIFICATION.md#registrazioni-eventi-direct3d)
 
 **14 dicembre — ⌘Q e uscita con scelta, verificata la sospensione nella main.** Il popup propone salvataggio predefinito, spegnimento normale, forzato e Annulla. Completati sfocatura Metal, indicatore di attività e ritorno alla stessa sessione dal nuovo comando. Nessun clone. Restano da provare le due scelte di spegnimento in una sessione sacrificabile, con uscita solo dopo l'arresto confermato. Resta distinta la verifica della ripresa dopo spegnimento fisico del Mac. [Evidenza](VERIFICATION.md#uscita-con-scelta)
