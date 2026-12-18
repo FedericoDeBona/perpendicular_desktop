@@ -13,8 +13,9 @@ struct MachineCheckpoint: Sendable {
     let firmware: String
     let tpmState: String?
 
-    private struct FileIdentity: Codable, Equatable {
-        let device: Int32
+    fileprivate struct FileIdentity: Codable, Equatable {
+        var device: Int32
+        var volumeUUID: UUID?
         let inode: UInt64
         let size: Int64
         let modifiedSeconds: Int
@@ -29,6 +30,7 @@ struct MachineCheckpoint: Sendable {
                 throw MachineCheckpoint.failure(L("Impossibile verificare un file della sessione Windows."))
             }
             device = value.st_dev
+            volumeUUID = try file.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString.flatMap(UUID.init(uuidString:))
             inode = value.st_ino
             size = value.st_size
             modifiedSeconds = value.st_mtimespec.tv_sec
@@ -38,12 +40,12 @@ struct MachineCheckpoint: Sendable {
         }
     }
 
-    private struct Identity: Codable, Equatable {
+    fileprivate struct Identity: Codable, Equatable {
         let machineID: String
         let configuration: Data
         let runtime: String
         let graphicsManifest: Data
-        let files: [String: FileIdentity]
+        var files: [String: FileIdentity]
     }
 
     private var root: URL { directory.appendingPathComponent("SavedState", isDirectory: true) }
@@ -83,34 +85,66 @@ struct MachineCheckpoint: Sendable {
     // Windows executes. Keep the verified bytes only for this launch attempt.
     struct ResumeBackup: Sendable {
         fileprivate let metadata: Data
+        fileprivate let verified: Identity
         fileprivate let tpm: Data
+    }
+
+    // st_dev is assigned at mount time. Pre-0.2.117 checkpoints have no
+    // volume UUIDs. Only allow a uniform renumbering across boots for those
+    // sessions, with all files still together on the metadata volume.
+    private func legacyRemount(_ saved: Identity, _ current: Identity) -> Bool {
+        guard let stamp = try? FileIdentity(metadata), stamp.volumeUUID != nil,
+              saved.files.values.allSatisfy({ $0.volumeUUID == nil }),
+              Set(saved.files.values.map(\.device)).count == 1,
+              current.files.values.allSatisfy({ $0.device == stamp.device && $0.volumeUUID == stamp.volumeUUID })
+        else { return false }
+        var boot = timeval()
+        var size = MemoryLayout.size(ofValue: boot)
+        return sysctlbyname("kern.boottime", &boot, &size, nil, 0) == 0 && stamp.changedSeconds < boot.tv_sec
+    }
+
+    private func matches(_ saved: Identity, _ current: Identity) -> Bool {
+        var expected = saved
+        let legacy = legacyRemount(saved, current)
+        for (path, var stamp) in saved.files {
+            guard let actual = current.files[path] else { return false }
+            if let uuid = stamp.volumeUUID {
+                guard uuid == actual.volumeUUID else { return false }
+            } else {
+                guard stamp.device == actual.device || legacy else { return false }
+                stamp.volumeUUID = actual.volumeUUID
+            }
+            stamp.device = actual.device
+            expected.files[path] = stamp
+        }
+        return expected == current
     }
 
     func verifyResume() throws -> ResumeBackup? {
         guard let data = try? Data(contentsOf: metadata), data.count < 64 * 1024,
               let saved = try? JSONDecoder().decode(Identity.self, from: data),
-              saved == (try? identity()) else {
+              let current = try? identity(), matches(saved, current) else {
             throw Self.failure(L("La sessione Windows salvata non corrisponde al disco, alla configurazione o al runtime attuale."))
         }
         guard let path = tpmState else { return nil }
         let file = URL(fileURLWithPath: path)
         guard file.resolvingSymlinksInPath().path == path,
-              let stamp = saved.files[path], stamp.size > 0, stamp.size <= 16 << 20 else { return nil }
+              let stamp = current.files[path], stamp.size > 0, stamp.size <= 16 << 20 else { return nil }
         let bytes = try Data(contentsOf: file)
         guard try FileIdentity(file) == stamp else { throw Self.failure(L("Invalid imported Windows TPM state.")) }
-        return ResumeBackup(metadata: data, tpm: bytes)
+        return ResumeBackup(metadata: data, verified: current, tpm: bytes)
     }
 
     // Called only after both owned processes exit, with SavedState still in
     // place. resume() retires that directory before it ever sends cont.
     func restoreAfterFailedLoad(_ backup: ResumeBackup) throws -> Bool {
         guard let path = tpmState, try Data(contentsOf: metadata) == backup.metadata else { return false }
-        let saved = try JSONDecoder().decode(Identity.self, from: backup.metadata)
+        let saved = backup.verified
         let current = try identity()
         let file = URL(fileURLWithPath: path)
         guard file.resolvingSymlinksInPath().path == path,
               let old = saved.files[path], let now = current.files[path],
-              now.device == old.device, now.inode == old.inode,
+              now.device == old.device, now.volumeUUID == old.volumeUUID, now.inode == old.inode,
               saved.machineID == current.machineID, saved.configuration == current.configuration,
               saved.runtime == current.runtime, saved.graphicsManifest == current.graphicsManifest,
               saved.files.filter({ $0.key != path }) == current.files.filter({ $0.key != path })

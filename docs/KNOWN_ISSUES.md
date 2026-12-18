@@ -385,6 +385,8 @@ Il ciclo RAM protetto 4→2→4 GiB con dati conservati resta la qualifica prece
 
 ### FS-004 — Collegamento directory a un volume non più presente
 
+- **18 dicembre, main .117.** Stesso avviso con quattro errori JSON dopo ripresa e riavvio. Accesso SMB verificato alle tre condivisioni selezionate. [Evidenze](VERIFICATION.md#ripresa-volume-117)
+
 - **16 dicembre, dopo il recupero SYS-002.** Confermati gli stessi quattro errori JSON del task. Scrivania, Documenti e Download accessibili da Windows anche con l’avviso. [Evidenze](VERIFICATION.md#recupero-disco-16-dicembre)
 
 - **14 dicembre — console nascosta nella main.** Il task delle cartelle usa un avviatore ARM64 senza console e una sola istanza PowerShell. Verificati il cambio di visibilità sul task e il suo avvio automatico dopo ripresa e nuovo boot. FS-004 resta aperto per i quattro registri JSON rifiutati. [Evidenze](VERIFICATION.md#14-dicembre--finestra-powershell-durante-la-riconnessione-delle-cartelle)
@@ -1226,6 +1228,8 @@ Queste voci conservano limiti non risolti, senza richiedere di ripristinare codi
 
 
 ### SYS-007 — Sospensione persistente della VM indisponibile
+
+**18 dicembre — rifiuto dopo riavvio del Mac risolto nella main .117.** Il numero di dispositivo APFS era cambiato per tutti e cinque i file. Il controllo ora usa l’UUID del volume e gestisce i vecchi salvataggi su volume unico. Ripresa della sessione del 17 confermata con Explorer e video nativo. Orologio guest rimasto indietro fino al successivo riavvio da Start. Da verificare la sincronizzazione automatica senza riavviare Windows e il ciclo completo con i nuovi metadati. Restano aperti i limiti grafici. [Evidenze](VERIFICATION.md#ripresa-volume-117)
 
 **17 dicembre — recupero parziale nella .116, limite con Edge aperto.** Il contesto di Start tratteneva mappature Direct3D. Dopo un rifiuto delle code, il frontend riprende Windows, chiede la chiusura ordinaria del solo pannello Start già nascosto e riprova una volta. Nuova protezione del TPM su file se il caricamento fallisce prima di avviare le CPU. Ciclo ⌘Q con documento e Direct3D riuscito nella main dopo la chiusura autorizzata di Edge. Il grafo v22 non comprende `ID3D11Query1`, presente nel contesto 67 con Edge aperto. Restano aperti questo caso, la causa del rifiuto intermittente in caricamento del contesto 65 e la qualifica del recupero automatico in condizioni reali. [Evidenze](VERIFICATION.md#recupero-stato-116)
 
